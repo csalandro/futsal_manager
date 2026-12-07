@@ -262,7 +262,8 @@ function LineupView({ onTactic }: { onTactic: () => void }) {
               return (
                 <li key={i} className={`pl-row${on ? ' selected' : ''}${out ? ' out' : ''}${p ? '' : ' empty'}`}>
                   <button type="button" className="pl-main" aria-pressed={on} onClick={() => clickStarter(i)}>
-                    <span className="lineup-role">{role}</span>
+                    {/* Puesto sin rol fijo en la formación: se ve la posición del propio jugador. */}
+                    {(role !== 'Libre' || !p) && <span className="lineup-role">{role === 'Libre' ? 'Campo' : role}</span>}
                     {p ? info(p) : <span className="pl-name muted">Vacío</span>}
                   </button>
                   <button
