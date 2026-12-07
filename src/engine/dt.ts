@@ -303,7 +303,7 @@ export function acceptJobOffer(state: GameState, teamId: string): ActionResult {
   openTenure(state);
   state.objective = computeSeasonObjective(state);
   state.rngState = rng.state();
-  ensureSponsorOffers(state);
+  ensureSponsorOffers(state, undefined, (text) => pushNews(state, text));
   state.market.dayKey = null; // fuerza a rearmar las listas de la ventana sin el club nuevo
   tickMarket(state);
   refreshWatchlist(state);

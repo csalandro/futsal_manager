@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import type { GameState, StaffKey, Tactic, Team, TrainingIntensity } from '../domain/types';
-import type { StadiumUpgradeKey } from '../engine/config';
+import { CLUB_NAME_MAX, type StadiumUpgradeKey } from '../engine/config';
 import {
   chooseSponsorOffer, ensureSponsorOffers, fireStaff, hireStaff, medicalLevels, recordMovement, renameStadium,
   setTicketPrice, upgradeStadium, type FinanceCtx,
@@ -65,7 +65,8 @@ interface Store {
 
   refreshSaves(): Promise<void>;
   newGame(dtName: string, slot: number): void;
-  pickTeam(teamId: string): Promise<void>;
+  /** Elige club; `clubName` (opcional) renombra el club antes de empezar. */
+  pickTeam(teamId: string, clubName?: string): Promise<void>;
   loadGame(slot: number): Promise<void>;
   deleteSave(slot: number): Promise<void>;
   persist(): Promise<void>;
@@ -163,9 +164,21 @@ export const useGame = create<Store>()(
       set({ game, slot, screen: 'pickTeam', tab: 'home', live: null, error: null });
     },
 
-    async pickTeam(teamId) {
+    async pickTeam(teamId, clubName) {
+      let error: string | null = null;
       set((s) => {
         if (!s.game) return;
+        const chosen = (['A', 'B', 'C'] as const).flatMap((d) => s.game!.divisions[d].teams).find((t) => t.id === teamId);
+        if (chosen && clubName !== undefined) {
+          const name = clubName.trim().replace(/\s+/g, ' ').slice(0, CLUB_NAME_MAX);
+          const taken = (['A', 'B', 'C'] as const)
+            .flatMap((d) => s.game!.divisions[d].teams)
+            .some((t) => t.id !== teamId && t.name.toLowerCase() === name.toLowerCase());
+          if (!name) error = 'El nombre del club no puede quedar vacío.';
+          else if (taken) error = 'Ya hay otro club con ese nombre.';
+          else chosen.name = name;
+          if (error) return;
+        }
         const div = (['A', 'B', 'C'] as const).find((d) => s.game!.divisions[d].teams.some((t) => t.id === teamId));
         s.game.userTeamId = teamId;
         s.game.userDivision = div ?? null;
@@ -175,6 +188,8 @@ export const useGame = create<Store>()(
         tickMarket(s.game); // arma el mercado ya sabiendo cuál es el equipo del usuario
         s.screen = 'game';
       });
+      set({ error });
+      if (error) return;
       await get().persist();
     },
 
@@ -183,7 +198,7 @@ export const useGame = create<Store>()(
       try {
         const game = await repository.load(slot);
         if (!game) throw new Error('No se pudo cargar la partida (vacía o de una versión incompatible)');
-        ensureSponsorOffers(game); // partidas migradas o con la temporada recién empezada
+        ensureSponsorOffers(game, undefined, (text) => pushNews(game, text)); // partidas migradas o con la temporada recién empezada
         ensureCompetitions(game); // partidas migradas de v4: sortea la copa, arma los playoffs y fija el objetivo
         tickMarket(game); // partidas migradas de v3: arma el mercado de la ventana en curso
         set({ game, slot, screen: game.userTeamId || game.dt.unemployed ? 'game' : 'pickTeam', tab: 'home', live: null });
@@ -432,7 +447,10 @@ export const useGame = create<Store>()(
         if (!s.game || !team) return;
         const res = upgradeStadium(team, key, offMatchday(s.game));
         if (!res.ok) error = res.reason;
-        else pushNews(s.game, `🏟️ Ampliaste el estadio: ahora entran ${team.stadium.capacity.toLocaleString('es-AR')} personas.`);
+        else {
+          const e = team.stadium.expansion;
+          pushNews(s.game, `🏗️ Arrancó la obra del estadio: +${e?.seats ?? 0} lugares en ${e?.total ?? 0} fechas.`);
+        }
       });
       if (!error) void get().persist();
       return error;

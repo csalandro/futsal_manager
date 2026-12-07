@@ -6,7 +6,7 @@ import { userTeam } from '../engine/season';
 import { fireBlocker, renewCost, severanceCost } from '../engine/squad';
 import { useGame } from '../store/gameStore';
 import { FinanceAlert } from './Club';
-import { money, ratingClass } from './format';
+import { contractInfo, money, ratingClass } from './format';
 import { Training } from './Training';
 import { Youth } from './Youth';
 
@@ -20,8 +20,8 @@ const COLS: { key: SortKey; label: string; title: string; cls?: string }[] = [
   { key: 'rating', label: 'Act', title: 'Habilidad actual', cls: 'num' },
   { key: 'potential', label: 'Pot', title: 'Potencial', cls: 'num' },
   { key: 'form', label: 'Forma', title: 'Forma', cls: 'num' },
-  { key: 'fatigue', label: 'Cond.', title: 'Condición física (100 − fatiga)' },
-  { key: 'contractYears', label: 'Contr.', title: 'Años de contrato', cls: 'num hide-sm' },
+  { key: 'fatigue', label: 'Cond.', title: 'Condición física (100 − fatiga)', cls: 'num' },
+  { key: 'contractYears', label: 'Contrato', title: 'Temporadas de contrato que le quedan (incluida la actual)', cls: 'left' },
   { key: 'gp', label: 'PJ', title: 'Partidos jugados', cls: 'num' },
   { key: 'goals', label: 'G', title: 'Goles', cls: 'num' },
   { key: 'assists', label: 'A', title: 'Asistencias', cls: 'num hide-sm' },
@@ -68,6 +68,7 @@ function Plantilla() {
       s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: key === 'name' || key === 'pos' || key === 'number' ? 1 : -1 },
     );
 
+  const expiring = team.squad.filter((p) => p.contractYears <= 1);
   const avgAge = team.squad.reduce((s, p) => s + p.age, 0) / team.squad.length;
   const avgRating = team.squad.reduce((s, p) => s + p.rating, 0) / team.squad.length;
 
@@ -81,6 +82,12 @@ function Plantilla() {
         </span>
       </header>
       <FinanceAlert team={team} />
+      {expiring.length > 0 && (
+        <p className="alert warn" role="status">
+          📄 Último año de contrato: <b>{expiring.map((p) => p.name).join(', ')}</b>. Si no los renovás antes de que termine la temporada{' '}
+          {game!.season}, se van libres.
+        </p>
+      )}
       {notice && (
         <p className="alert" role="status">
           {notice}
@@ -105,7 +112,7 @@ function Plantilla() {
                 </th>
               ))}
               <th title="Lesiones, sanciones y fatiga">Estado</th>
-              <th className="left">Contrato</th>
+              <th className="left">Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -161,12 +168,19 @@ function Plantilla() {
                     <span className={`rating ghost ${ratingClass(p.potential)}`}>{p.potential}</span>
                   </td>
                   <td className={`num ${p.form > 0 ? 'up' : p.form < 0 ? 'down' : 'muted'}`}>{p.form > 0 ? `+${p.form}` : p.form}</td>
-                  <td>
-                    <div className="meter slim" role="img" aria-label={`Condición ${cond}%`}>
-                      <i style={{ width: `${cond}%` }} className={cond >= 67 ? 'good' : cond >= 34 ? 'mid' : 'bad'} />
-                    </div>
+                  <td className={`num ${cond >= 67 ? 'up' : cond >= 34 ? 'warn-text' : 'down'}`} title={`Condición física ${cond}`}>
+                    {cond}
                   </td>
-                  <td className="num hide-sm">{p.contractYears}a</td>
+                  <td className="left">
+                    {(() => {
+                      const c = contractInfo(p.contractYears, game!.season);
+                      return (
+                        <span className={c.cls} title={c.long}>
+                          {c.short}
+                        </span>
+                      );
+                    })()}
+                  </td>
                   <td className="num">{p.stats.gamesPlayed}</td>
                   <td className="num">{p.stats.goals}</td>
                   <td className="num hide-sm">{p.stats.assists}</td>
@@ -204,7 +218,13 @@ function Plantilla() {
                         type="button"
                         className="btn small"
                         disabled={p.contractYears >= SQUAD.maxContractYears || team.budget < renewCost(p) || !canSpend(team)}
-                        title={canSpend(team) ? `Renovar por 2-3 años (máx ${SQUAD.maxContractYears})` : LOCKOUT_REASON}
+                        title={
+                          !canSpend(team)
+                            ? LOCKOUT_REASON
+                            : p.contractYears >= SQUAD.maxContractYears
+                              ? `Ya tiene el contrato máximo (${SQUAD.maxContractYears} temporadas)`
+                              : `Hoy: ${contractInfo(p.contractYears, game!.season).long}. Renovar suma 2-3 temporadas (máx ${SQUAD.maxContractYears}).`
+                        }
                         onClick={() => setNotice(renew(p.id))}
                       >
                         Renovar {money(renewCost(p))}

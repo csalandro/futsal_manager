@@ -30,9 +30,11 @@ export function expectedGoals(
   const diff = homeStrength + (neutral ? 0 : MATCH.homeAdvantage) - awayStrength;
   const mu = MATCH.baseGoalsPerTeam * intensity;
   const k = MATCH.strengthSensitivity;
+  // Compresión suave: las diferencias grandes saturan en lugar de crecer exponencialmente.
+  const eff = MATCH.diffCap * Math.tanh(diff / MATCH.diffCap);
   return {
-    home: clamp(mu * Math.exp(k * diff), MATCH.minLambda, MATCH.maxLambda),
-    away: clamp(mu * Math.exp(-k * diff), MATCH.minLambda, MATCH.maxLambda),
+    home: clamp(mu * Math.exp(k * eff), MATCH.minLambda, MATCH.maxLambda),
+    away: clamp(mu * Math.exp(-k * eff), MATCH.minLambda, MATCH.maxLambda),
   };
 }
 
@@ -144,6 +146,13 @@ export function simulateHalf(
 ): HalfResult {
   const full = teamExpectedGoals(home, away, opts.neutral);
   const xg = { home: full.home / 2, away: full.away / 2 };
+  // Administrar el resultado: en el 2º tiempo quien ya gana (según los goles del 1º) baja su λ restante.
+  if (half === 2 && opts.prior) {
+    const lead = opts.prior.reduce((d, e) => (e.type === 'goal' ? d + (e.side === 'home' ? 1 : -1) : d), 0);
+    const factor = Math.max(MATCH.manageLeadFloor, 1 - MATCH.manageLeadStep * Math.abs(lead));
+    if (lead > 0) xg.home *= factor;
+    else if (lead < 0) xg.away *= factor;
+  }
   const hg = samplePoisson(xg.home, rng);
   const ag = samplePoisson(xg.away, rng);
   const events: MatchEvent[] = [];

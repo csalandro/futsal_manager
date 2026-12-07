@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Formation, Player, Press, Style } from '../domain/types';
 import { userTeam } from '../engine/season';
 import { unavailableReason } from '../engine/squad';
@@ -46,11 +47,9 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
   );
 }
 
-export function Tactics() {
+function TacticView({ onBack }: { onBack: () => void }) {
   const game = useGame((s) => s.game);
   const setTactic = useGame((s) => s.setTactic);
-  const setLineupSlot = useGame((s) => s.setLineupSlot);
-  const autoLineup = useGame((s) => s.autoLineup);
   const toggleTaker = useGame((s) => s.togglePenaltyTaker);
   const moveTaker = useGame((s) => s.movePenaltyTaker);
   const team = game ? userTeam(game) : undefined;
@@ -65,6 +64,11 @@ export function Tactics() {
 
   return (
     <div className="tactics">
+      <div className="lineup-back">
+        <button type="button" className="btn small" onClick={onBack}>
+          ← Volver a la alineación
+        </button>
+      </div>
       <section className="panel pitch-panel">
         <header className="panel-head">
           <h2>Formación {team.tactic.formation}</h2>
@@ -103,51 +107,6 @@ export function Tactics() {
             <Segmented label="Formación" value={team.tactic.formation} options={FORMATIONS.map((f) => ({ id: f, label: f }))} onChange={(v) => setTactic({ formation: v })} />
             <Segmented label="Presión" value={team.tactic.press} options={PRESSES} onChange={(v) => setTactic({ press: v })} />
             <Segmented label="Estilo" value={team.tactic.style} options={STYLES} onChange={(v) => setTactic({ style: v })} />
-          </div>
-        </section>
-
-        <section className="panel">
-          <header className="panel-head">
-            <h2>Alineación</h2>
-          </header>
-          <ul className="lineup">
-            {slots.map((req, i) => {
-              const id = team.lineup[i] ?? null;
-              const player = id ? byId.get(id) : undefined;
-              const out = !!(req && player && player.pos !== req);
-              return (
-                <li key={i} className={out ? 'out' : ''}>
-                  <span className="lineup-role">{i === 0 ? 'POR' : req ?? `J${i}`}</span>
-                  <select aria-label={i === 0 ? 'Arquero' : `Puesto ${i}`} value={id ?? ''} onChange={(e) => setLineupSlot(i, e.target.value || null)}>
-                    <option value="">— Vacío —</option>
-                    {players.map((p) => {
-                      const why = unavailableReason(p);
-                      return (
-                        <option key={p.id} value={p.id} disabled={!!why && p.id !== id}>
-                          {p.pos} · {p.name} ({p.rating}){why ? ` — ${why}` : ''}
-                        </option>
-                      );
-                    })}
-                  </select>
-                  {player && <span className={`rating ${ratingClass(player.rating)}`}>{player.rating}</span>}
-                  {player && unavailableReason(player) && (
-                    <p className="lineup-warn" role="status">
-                      No puede jugar: {unavailableReason(player)!.toLowerCase()}.
-                    </p>
-                  )}
-                  {out && player && (
-                    <p className="lineup-warn" role="status">
-                      Fuera de posición: es {player.pos}, el puesto pide {req}.
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <div className="actions" style={{ marginTop: 12 }}>
-            <button type="button" className="btn small" onClick={autoLineup}>
-              Autocompletar alineación
-            </button>
           </div>
         </section>
 
@@ -196,4 +155,172 @@ export function Tactics() {
       </div>
     </div>
   );
+}
+
+const POS_ORDER: Record<string, number> = { POR: 0, CIE: 1, ALA: 2, PIV: 3 };
+type Sel = { kind: 'starter'; slot: number } | { kind: 'bench'; id: string } | null;
+
+function LineupView({ onTactic }: { onTactic: () => void }) {
+  const game = useGame((s) => s.game);
+  const setLineupSlot = useGame((s) => s.setLineupSlot);
+  const autoLineup = useGame((s) => s.autoLineup);
+  const [sel, setSel] = useState<Sel>(null);
+  const team = game ? userTeam(game) : undefined;
+  if (!team) return null;
+
+  const slots = getFullSlots(team.tactic.formation);
+  const byId = new Map(team.squad.map((p) => [p.id, p]));
+  const lineup = slots.map((_, i) => team.lineup[i] ?? null);
+  const starterIds = new Set(lineup.filter((x): x is string => !!x));
+  const bench = team.squad
+    .filter((p) => !starterIds.has(p.id))
+    .sort((a, b) => (POS_ORDER[a.pos] ?? 9) - (POS_ORDER[b.pos] ?? 9) || b.rating - a.rating);
+
+  /** El arco es solo para arqueros y los arqueros no juegan de campo. */
+  const fitsSlot = (slot: number, id: string | null) => !id || (slot === 0) === (byId.get(id)?.pos === 'POR');
+  const put = (slot: number, id: string) => {
+    if (fitsSlot(slot, id)) setLineupSlot(slot, id);
+    setSel(null);
+  };
+  const swapSlots = (a: number, b: number) => {
+    const idA = lineup[a];
+    const idB = lineup[b];
+    if (!fitsSlot(b, idA) || !fitsSlot(a, idB)) return setSel(null);
+    if (idA) setLineupSlot(b, idA); // setLineupSlot intercambia si el jugador ya está en otro puesto
+    else if (idB) setLineupSlot(a, idB);
+    setSel(null);
+  };
+
+  /** Puesto al que sube un suplente sin selección previa. */
+  const targetSlot = (p: Player): number => {
+    if (p.pos === 'POR') return 0;
+    const field = slots.map((req, i) => ({ req, i })).filter((x) => x.i > 0);
+    const empty = field.find((x) => !lineup[x.i]);
+    if (empty) return empty.i;
+    const rate = (i: number) => byId.get(lineup[i]!)?.rating ?? 0;
+    const same = field.filter((x) => x.req === p.pos);
+    const pool = same.length ? same : field;
+    return pool.reduce((best, x) => (rate(x.i) < rate(best.i) ? x : best)).i;
+  };
+
+  const clickStarter = (slot: number) => {
+    if (!sel) return setSel({ kind: 'starter', slot });
+    if (sel.kind === 'starter') return sel.slot === slot ? setSel(null) : swapSlots(sel.slot, slot);
+    const p = byId.get(sel.id);
+    if (p && !unavailableReason(p)) put(slot, p.id);
+  };
+  const clickBench = (p: Player) => {
+    if (!sel) return unavailableReason(p) ? undefined : setSel({ kind: 'bench', id: p.id });
+    if (sel.kind === 'bench') return setSel(sel.id === p.id || unavailableReason(p) ? null : { kind: 'bench', id: p.id });
+    if (!unavailableReason(p)) put(sel.slot, p.id);
+  };
+
+  const cond = (p: Player) => Math.max(0, Math.min(100, Math.round(100 - p.fatigue)));
+  const info = (p: Player) => {
+    const why = unavailableReason(p);
+    return (
+      <>
+        <span className="pl-pos">{p.pos}</span>
+        <span className="pl-name">{p.name}</span>
+        <span className={`rating ${ratingClass(p.rating)}`}>{p.rating}</span>
+        <span className="pl-cond" title="Condición física (100 − fatiga)">{cond(p)}%</span>
+        <span className={`pl-state${why ? ' bad' : ''}`}>{why ?? 'Apto'}</span>
+      </>
+    );
+  };
+
+  return (
+    <div className="lineup-screen">
+      <div className="lineup-toolbar">
+        <button type="button" className="btn small" onClick={autoLineup}>
+          Autocompletar alineación
+        </button>
+        <button type="button" className="btn small ghost" onClick={onTactic}>
+          Táctica
+        </button>
+        {sel && (
+          <button type="button" className="btn small ghost" onClick={() => setSel(null)}>
+            Cancelar selección
+          </button>
+        )}
+      </div>
+      <p className="muted" role="status">
+        {sel ? 'Elegí al jugador con el que lo querés intercambiar.' : 'Tocá un jugador y después otro para intercambiarlos, o usá ▲ / ▼.'}
+      </p>
+      <div className="lineup-boxes">
+        <section className="panel" aria-label="Titulares">
+          <header className="panel-head">
+            <h2>Titulares</h2>
+            <span className="panel-meta">{starterIds.size}/{slots.length}</span>
+          </header>
+          <ul className="pl-list">
+            {slots.map((req, i) => {
+              const p = lineup[i] ? byId.get(lineup[i]!) : undefined;
+              const on = sel?.kind === 'starter' && sel.slot === i;
+              const out = !!(req && p && p.pos !== req);
+              const role = i === 0 ? 'POR' : req ?? 'Libre';
+              return (
+                <li key={i} className={`pl-row${on ? ' selected' : ''}${out ? ' out' : ''}${p ? '' : ' empty'}`}>
+                  <button type="button" className="pl-main" aria-pressed={on} onClick={() => clickStarter(i)}>
+                    <span className="lineup-role">{role}</span>
+                    {p ? info(p) : <span className="pl-name muted">Vacío</span>}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small ghost pl-move"
+                    disabled={!p}
+                    aria-label={p ? `Bajar a ${p.name} a suplentes` : 'Puesto vacío'}
+                    title={p ? 'Bajar a suplentes' : 'Puesto vacío'}
+                    onClick={() => {
+                      setLineupSlot(i, null);
+                      setSel(null);
+                    }}
+                  >
+                    ▼
+                  </button>
+                  {out && p && <p className="lineup-warn pl-warn">Fuera de posición: es {p.pos}, el puesto pide {req}.</p>}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        <section className="panel" aria-label="Suplentes">
+          <header className="panel-head">
+            <h2>Suplentes</h2>
+            <span className="panel-meta">{bench.length}</span>
+          </header>
+          <ul className="pl-list">
+            {bench.map((p) => {
+              const why = unavailableReason(p);
+              const on = sel?.kind === 'bench' && sel.id === p.id;
+              return (
+                <li key={p.id} className={`pl-row${on ? ' selected' : ''}${why ? ' unavailable' : ''}`}>
+                  <button type="button" className="pl-main" aria-pressed={on} disabled={!!why && !sel} title={why ?? undefined} onClick={() => clickBench(p)}>
+                    {info(p)}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small ghost pl-move"
+                    disabled={!!why}
+                    aria-label={`Subir a ${p.name} a titular`}
+                    title={why ? `No puede subir: ${why.toLowerCase()}` : 'Subir a titular'}
+                    onClick={() => put(targetSlot(p), p.id)}
+                  >
+                    ▲
+                  </button>
+                </li>
+              );
+            })}
+            {bench.length === 0 && <li className="muted">No hay suplentes.</li>}
+          </ul>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export function Tactics() {
+  const [view, setView] = useState<'lineup' | 'tactic'>('lineup');
+  return view === 'tactic' ? <TacticView onBack={() => setView('lineup')} /> : <LineupView onTactic={() => setView('tactic')} />;
 }

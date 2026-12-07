@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { DivisionId } from '../domain/types';
+import { CLUB_NAME_MAX } from '../engine/config';
 import { teamStrength } from '../engine/strength';
 import { useGame } from '../store/gameStore';
 import { AppHeader } from './AppHeader';
@@ -18,9 +19,13 @@ export function PickTeam() {
   const busy = useGame((s) => s.busy);
   const pickTeam = useGame((s) => s.pickTeam);
   const backToMenu = useGame((s) => s.backToMenu);
+  const error = useGame((s) => s.error);
   const [div, setDiv] = useState<DivisionId>('C');
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  const [clubName, setClubName] = useState('');
   if (!game) return null;
   const teams = [...game.divisions[div].teams].sort((a, b) => teamStrength(b) - teamStrength(a));
+  const chosen = chosenId ? [...game.divisions.A.teams, ...game.divisions.B.teams, ...game.divisions.C.teams].find((t) => t.id === chosenId) : undefined;
   const max = Math.max(...teams.map((t) => teamStrength(t)));
 
   return (
@@ -42,12 +47,42 @@ export function PickTeam() {
             </button>
           ))}
         </div>
+        {chosen && (
+          <form
+            className="panel stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void pickTeam(chosen.id, clubName);
+            }}
+          >
+            <label className="field">
+              <span>Nombre del club (podés cambiarlo)</span>
+              <input
+                type="text"
+                value={clubName}
+                maxLength={CLUB_NAME_MAX}
+                autoFocus
+                autoComplete="off"
+                onChange={(e) => setClubName(e.target.value)}
+              />
+            </label>
+            {error && <p className="alert error" role="alert">{error}</p>}
+            <div className="actions">
+              <button type="submit" className="btn primary" disabled={busy || !clubName.trim()}>
+                Dirigir a {clubName.trim() || chosen.name}
+              </button>
+              <button type="button" className="btn ghost" onClick={() => setChosenId(null)}>
+                Elegir otro
+              </button>
+            </div>
+          </form>
+        )}
         <ul className="club-grid">
           {teams.map((t) => {
             const s = teamStrength(t);
             return (
               <li key={t.id}>
-                <button type="button" className="club-card" disabled={busy} onClick={() => void pickTeam(t.id)} style={{ '--club': t.color } as React.CSSProperties}>
+                <button type="button" className="club-card" disabled={busy} aria-pressed={t.id === chosenId} onClick={() => { setChosenId(t.id); setClubName(t.name); }} style={{ '--club': t.color } as React.CSSProperties}>
                   <Badge name={t.name} color={t.color} size="lg" />
                   <span className="club-info">
                     <strong>{t.name}</strong>

@@ -19,6 +19,16 @@ const STYLES: { id: Style; label: string }[] = [
   { id: 'contragolpe', label: 'Contragolpe' },
 ];
 const HALF = MATCH.minutes / 2;
+// El reloj avanza en pasos de 10 s de juego (SUB por minuto) y se muestra DECRECIENTE por tiempo: 20:00 -> 00:00.
+// Los eventos conservan su minuto absoluto (1-40) para la lógica; en el relato se muestran con el tiempo restante.
+const SUB = 6;
+const mmss = (ticksLeft: number) =>
+  `${String(Math.floor(ticksLeft / SUB)).padStart(2, '0')}:${String((ticksLeft % SUB) * 10).padStart(2, '0')}`;
+/** Etiqueta del relato: tiempo (1T/2T) y minutos que faltaban para cerrarlo cuando ocurrió el evento. */
+const eventClock = (minute: number) => {
+  const half = minute > HALF ? 2 : 1;
+  return `${half}T ${String(half * HALF - minute).padStart(2, '0')}:00`;
+};
 
 export function LiveMatch() {
   const live = useGame((s) => s.live);
@@ -28,7 +38,7 @@ export function LiveMatch() {
   const resumeSecondHalf = useGame((s) => s.resumeSecondHalf);
   const setTactic = useGame((s) => s.setTactic);
 
-  const [minute, setMinute] = useState(0);
+  const [tick, setTick] = useState(0); // pasos de 10 s de juego transcurridos (0 .. minutes*SUB)
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
   const dialogRef = useRef<HTMLDivElement>(null);
   const feedRef = useRef<HTMLOListElement>(null);
@@ -38,10 +48,13 @@ export function LiveMatch() {
 
   const secondHalf = !!live?.sim;
   // Primer tiempo: el reloj frena en el entretiempo hasta que el DT juega el segundo.
-  const total = secondHalf ? MATCH.minutes : HALF;
-  const atHalftime = !secondHalf && minute >= HALF;
-  const finished = secondHalf && minute >= MATCH.minutes;
-  const clockStopped = minute >= total;
+  const total = (secondHalf ? MATCH.minutes : HALF) * SUB;
+  const minute = Math.floor(tick / SUB); // minutos de juego completos (absolutos)
+  const halfNo = secondHalf ? 2 : 1;
+  const ticksLeft = Math.max(0, halfNo * HALF * SUB - tick);
+  const atHalftime = !secondHalf && tick >= HALF * SUB;
+  const finished = secondHalf && tick >= MATCH.minutes * SUB;
+  const clockStopped = tick >= total;
   const pens = live?.sim?.result.penalties;
   const kicks = pens?.kicks ?? [];
   const inPens = finished && !!pens;
@@ -55,7 +68,7 @@ export function LiveMatch() {
 
   useEffect(() => {
     if (clockStopped) return;
-    const id = window.setInterval(() => setMinute((m) => Math.min(total, m + 1)), 1000 / speed);
+    const id = window.setInterval(() => setTick((t) => Math.min(total, t + 1)), 1000 / SUB / speed);
     return () => window.clearInterval(id);
   }, [speed, clockStopped, total]);
 
@@ -124,7 +137,7 @@ export function LiveMatch() {
             <span>{ag}</span>
           </div>
           <div className={`sb-clock${finished ? ' ft' : ''}`}>
-            {inPens && !pensDone ? 'PENALES' : finished ? 'FINAL' : atHalftime ? 'ENTRETIEMPO' : `${String(minute).padStart(2, '0')}'`}
+            {inPens && !pensDone ? 'PENALES' : finished ? 'FINAL' : atHalftime ? 'ENTRETIEMPO' : `${halfNo}T ${mmss(ticksLeft)}`}
           </div>
           <div className="sb-label">{live.label}</div>
         </div>
@@ -133,7 +146,7 @@ export function LiveMatch() {
           <Badge name={live.awayName} color={awayColor} size="lg" />
         </div>
         <div className="sb-progress" aria-hidden="true">
-          <i style={{ width: `${(minute / MATCH.minutes) * 100}%` }} />
+          <i style={{ width: `${(tick / SUB / MATCH.minutes) * 100}%` }} />
         </div>
       </header>
 
@@ -146,7 +159,7 @@ export function LiveMatch() {
             {visible.length === 0 && <li className="empty">Arranca el partido…</li>}
             {[...visible].reverse().map((e, i) => (
               <li key={visible.length - i} className={`feed-item ${e.type} ${e.side}`}>
-                <span className="feed-min">{e.minute}'</span>
+                <span className="feed-min">{eventClock(e.minute)}</span>
                 <span className="feed-ico" aria-hidden="true">
                   {e.card === 'red' ? '🟥' : e.card === 'yellow' ? '🟨' : ICON[e.type]}
                 </span>
@@ -275,7 +288,7 @@ export function LiveMatch() {
                 </button>
               ))}
             </div>
-            <button type="button" className="btn ghost" onClick={() => setMinute(total)}>
+            <button type="button" className="btn ghost" onClick={() => setTick(total)}>
               {secondHalf ? 'Ir al final' : 'Ir al entretiempo'}
             </button>
           </>

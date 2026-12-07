@@ -2493,3 +2493,140 @@ details.panel > summary {
   border-radius: 4px;
   background: var(--panel-2);
 }
+
+/* Fixture: navegación por fecha */
+.fixture-nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 8px; }
+.fixture-nav-label { font-weight: 600; min-width: 8em; text-align: center; }
+.tie-div { font-size: 0.8em; opacity: 0.7; white-space: nowrap; }
+.th-sort { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; text-transform: inherit; }
+.th-sort:hover { text-decoration: underline; }
+
+/* ---------- Alineación (titulares / suplentes) ---------- */
+
+.lineup-screen {
+  display: grid;
+  gap: 12px;
+}
+.lineup-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lineup-back {
+  margin-bottom: 12px;
+}
+.lineup-boxes {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .lineup-boxes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+.pl-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pl-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}
+.pl-row.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgb(30 214 139 / 0.35);
+}
+.pl-row.unavailable .pl-main {
+  opacity: 0.6;
+}
+.pl-main {
+  display: grid;
+  grid-template-columns: auto 34px minmax(0, 1fr) auto;
+  grid-template-areas: 'pos name rating cond' 'pos state state state';
+  column-gap: 8px;
+  align-items: center;
+  min-height: 48px;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pl-main:disabled {
+  cursor: not-allowed;
+}
+.pl-main .lineup-role {
+  grid-area: pos;
+  width: 44px;
+}
+.pl-row .pl-main > .pl-pos {
+  grid-area: pos;
+  width: 44px;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-2);
+}
+.pl-row .pl-main .lineup-role ~ .pl-pos {
+  display: none;
+}
+.pl-name {
+  grid-area: name;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.pl-main .rating {
+  grid-area: rating;
+}
+.pl-cond {
+  grid-area: cond;
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+.pl-state {
+  grid-area: state;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.pl-state.bad {
+  color: var(--warn);
+}
+.pl-move {
+  min-width: 44px;
+  min-height: 44px;
+}
+.pl-warn {
+  grid-column: 1 / -1;
+  padding: 0 8px 6px;
+}
+
+/* ---------- Asistencia al estadio (gráfico) ---------- */
+.att-chart { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.att-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.att-select { display: flex; align-items: center; gap: 8px; }
+.att-svg { width: 100%; height: auto; display: block; }
+.att-grid { stroke: var(--line-soft); stroke-width: 1; }
+.att-axis { fill: var(--muted); font-size: 10px; font-family: var(--font); }
+.att-bar { fill: var(--accent); opacity: 0.85; }
+.att-bar:hover { opacity: 1; }
+.att-cap { stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.att-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.att-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.att-key.bar { background: var(--accent); }
+.att-key.cap { background: var(--warn); }
+.build-bar { height: 8px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }
+.build-bar > i { display: block; height: 100%; background: var(--violet); }

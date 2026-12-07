@@ -6,6 +6,7 @@ import {
 } from '../engine/finance';
 import { userTeam } from '../engine/season';
 import { useGame, type ClubView } from '../store/gameStore';
+import { AttendanceChart } from './AttendanceChart';
 import { Dt } from './Dt';
 import { money } from './format';
 
@@ -181,11 +182,13 @@ function Finanzas({ team, season }: { team: Team; season: number }) {
   );
 }
 
-function Estadio({ team, onResult }: { team: Team; onResult: (m: string | null) => void }) {
+function Estadio({ team, season, onResult }: { team: Team; season: number; onResult: (m: string | null) => void }) {
   const upgrade = useGame((s) => s.upgradeStadium);
   const rename = useGame((s) => s.renameStadium);
   const locked = !canSpend(team);
+  const work = team.stadium.expansion;
   return (
+    <div className="stack">
     <section className="panel">
       <header className="panel-head">
         <h2>Estadio</h2>
@@ -211,24 +214,46 @@ function Estadio({ team, onResult }: { team: Team; onResult: (m: string | null) 
         El mantenimiento cuesta el {ECONOMY.maintenancePerSeat * 100}% de la capacidad por fecha (hoy {money(stadiumMaintenance(team))}).
         Más lugares permiten más gente, pero también un gasto fijo mayor.
       </p>
+      {work && (
+        <div className="offer-row" role="status">
+          <div>
+            <strong>En obra: +{work.seats} lugares, faltan {work.matchesLeft} {work.matchesLeft === 1 ? 'fecha' : 'fechas'}</strong>
+            <span className="muted small">
+              {work.total - work.matchesLeft} de {work.total} fechas. La capacidad nueva se suma al terminar.
+            </span>
+            <div className="build-bar" aria-hidden="true">
+              <i style={{ width: `${Math.round(((work.total - work.matchesLeft) / work.total) * 100)}%` }} />
+            </div>
+          </div>
+        </div>
+      )}
       <div className="stack">
         {STADIUM_UPGRADES.map((u) => {
           const cost = upgradeCost(team.stadium.capacity, u.key);
-          const why = locked ? LOCKOUT_REASON : team.budget < cost ? 'No alcanza el presupuesto.' : undefined;
+          const why = work
+            ? 'Ya hay una obra en marcha.'
+            : locked ? LOCKOUT_REASON : team.budget < cost ? 'No alcanza el presupuesto.' : undefined;
           return (
             <div key={u.key} className="offer-row">
               <div>
                 <strong>{u.label}</strong>
-                <span className="muted small">+{u.add} lugares</span>
+                <span className="muted small">+{u.add} lugares · {u.matches} fechas de obra</span>
               </div>
               <button type="button" className="btn small primary" disabled={!!why} title={why} onClick={() => onResult(upgrade(u.key))}>
-                {locked ? 'Gastos restringidos' : `Ampliar ${money(cost)}`}
+                {work ? 'Obra en curso' : locked ? 'Gastos restringidos' : `Ampliar ${money(cost)}`}
               </button>
             </div>
           );
         })}
       </div>
     </section>
+    <section className="panel">
+      <header className="panel-head">
+        <h2>Asistencia</h2>
+      </header>
+      <AttendanceChart team={team} season={season} />
+    </section>
+    </div>
   );
 }
 
@@ -310,7 +335,7 @@ function Sponsor({ team, onResult }: { team: Team; onResult: (m: string | null) 
           <header className="panel-head">
             <h2>Ofertas de la temporada {pending.season}</h2>
           </header>
-          <p className="muted small hint">Elegí quién auspicia al club. Si no elegís, seguís con el actual.</p>
+          <p className="muted small hint">Elegí quién auspicia al club. Las ofertas solo están hasta la primera fecha: si no elegís, se firma sola la que más paga por fecha.</p>
           <div className="stack">
             {pending.offers.map((o, i) => (
               <div key={o.name} className="offer-row">
@@ -375,7 +400,7 @@ export function Club() {
         </p>
       )}
       {sub === 'finanzas' && <Finanzas team={team} season={game.season} />}
-      {sub === 'estadio' && <Estadio team={team} onResult={setNotice} />}
+      {sub === 'estadio' && <Estadio team={team} season={game.season} onResult={setNotice} />}
       {sub === 'empleados' && <Empleados team={team} onResult={setNotice} />}
       {sub === 'sponsor' && <Sponsor team={team} onResult={setNotice} />}
       {sub === 'dt' && <Dt />}

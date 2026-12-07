@@ -83,13 +83,13 @@ export function CupScorers({ game }: { game: GameState }) {
   return <ScorerTable game={game} rows={rows} empty="Todavía no hay goles de copa registrados esta temporada." />;
 }
 
-function Round({ game, title, ties, open }: { game: GameState; title: string; ties: Tie[]; open: boolean }) {
+function Round({ game, title, ties, open, showDivision = false }: { game: GameState; title: string; ties: Tie[]; open: boolean; showDivision?: boolean }) {
   return (
     <details className="panel" open={open}>
       <summary>
         <b>{title}</b> <span className="tag tiny">{ties.length} partido{ties.length === 1 ? '' : 's'}</span>
       </summary>
-      <TieList game={game} ties={ties} />
+      <TieList game={game} ties={ties} showDivision={showDivision} />
     </details>
   );
 }
@@ -123,9 +123,9 @@ export function CupView({ game }: { game: GameState }) {
           </p>
         )}
       </section>
-      {!cup.champion && <Round game={game} title={cupStageLabel(cup.stage)} ties={cup.ties} open />}
+      {!cup.champion && <Round game={game} title={cupStageLabel(cup.stage)} ties={cup.ties} open showDivision />}
       {[...cup.rounds].reverse().map((r) => (
-        <Round key={r.stage} game={game} title={cupStageLabel(r.stage)} ties={r.ties} open={cup.champion !== null && r.stage === cup.rounds.length - 1} />
+        <Round key={r.stage} game={game} title={cupStageLabel(r.stage)} ties={r.ties} open={cup.champion !== null && r.stage === cup.rounds.length - 1} showDivision />
       ))}
     </div>
   );

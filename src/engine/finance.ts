@@ -131,6 +131,13 @@ export function computeAttendance(home: Team, division: DivisionId, rng: Rng, is
   return Math.round(home.stadium.capacity * rate);
 }
 
+/** Guarda la asistencia de un partido de local del usuario (acotado a los últimos `attendanceLogSize`). */
+export function recordAttendance(team: Team, season: number, matchday: number | null, attendance: number): void {
+  const log = (team.stadium.attendanceLog ??= []);
+  log.push({ season, matchday, attendance, capacity: team.stadium.capacity });
+  if (log.length > ECONOMY.attendanceLogSize) log.splice(0, log.length - ECONOMY.attendanceLogSize);
+}
+
 /** Cambia el precio de la entrada dentro de los límites del original (HTML 534-537). */
 export function setTicketPrice(team: Team, price: number): number {
   const p = clamp(Math.round(price) || ECONOMY.fallbackTicketPrice, ECONOMY.ticketMin, ECONOMY.ticketMax);
@@ -172,6 +179,13 @@ export function processClubFinances(
   for (const [concept, amount, label] of entries) {
     team.budget += amount;
     recordMovement(team, ctx, concept, amount, label, limit);
+  }
+  if (isUser) {
+    if (m.isHome) recordAttendance(team, m.season, m.matchday, m.attendance);
+    advanceStadiumWork(team, onNews);
+  } else if (team.stadium.expansion) {
+    // Obra que dejó un DT anterior (el usuario cambió de club): sigue avanzando aunque la maneje la computadora.
+    advanceStadiumWork(team);
   }
 
   const f = team.finance;
@@ -237,11 +251,44 @@ function findUser(state: GameState): Team | undefined {
   return undefined;
 }
 
-/** Deja ofertas pendientes para el usuario si todavía no firmó sponsor en esta temporada (HTML 538-552). */
-export function ensureSponsorOffers(state: GameState, rng?: Rng): void {
+function userDivisionOf(state: GameState, id: string): DivisionId | undefined {
+  return (['A', 'B', 'C'] as const).find((d) => state.divisions[d].teams.some((t) => t.id === id));
+}
+
+/** Las ofertas de sponsor solo existen al inicio del torneo: pretemporada y antes de jugar la primera fecha de liga. */
+export function sponsorWindowOpen(state: GameState): boolean {
+  const me = findUser(state);
+  const div = me && userDivisionOf(state, me.id);
+  if (!div) return false;
+  const d = state.divisions[div];
+  return d.phase === 'regular' && d.matchday === 0;
+}
+
+/** Firma sola la mejor oferta (mayor perMatch) de un lote y avisa con una noticia si se pasa `onNews`. */
+function autoSign(state: GameState, me: Team, offers: SponsorOffer[], onNews?: (text: string) => void): void {
+  const best = offers.reduce((b, o) => (o.perMatch > b.perMatch || (o.perMatch === b.perMatch && o.bonus > b.bonus) ? o : b));
+  const div = userDivisionOf(state, me.id);
+  signSponsor(me, best, state.season, div ? state.divisions[div].matchday : null);
+  onNews?.(`🤝 Pasó la primera fecha sin elegir auspiciante: la directiva firmó con ${best.name} ($ ${num(best.perMatch)} por fecha).`);
+}
+
+/**
+ * Deja ofertas pendientes para el usuario si todavía no firmó sponsor en esta temporada y la ventana sigue abierta
+ * (HTML 538-552). Si la ventana ya cerró y no hay sponsor de esta temporada (partida vieja, cambio de club), firma sola la mejor.
+ */
+export function ensureSponsorOffers(state: GameState, rng?: Rng, onNews?: (text: string) => void): void {
   const me = findUser(state);
   if (!me || me.finance.sponsor.season === state.season) {
     if (me) state.sponsorOffers = null;
+    return;
+  }
+  if (!sponsorWindowOpen(state)) {
+    const pending = state.sponsorOffers?.season === state.season ? state.sponsorOffers.offers : null;
+    const r = rng ?? createRng(state.rngState);
+    const offers = pending ?? generateSponsorOffers(me, r);
+    if (!rng) state.rngState = r.state();
+    state.sponsorOffers = null;
+    autoSign(state, me, offers, onNews);
     return;
   }
   if (state.sponsorOffers?.season === state.season) return;
@@ -250,11 +297,22 @@ export function ensureSponsorOffers(state: GameState, rng?: Rng): void {
   if (!rng) state.rngState = r.state();
 }
 
+/** Se jugó la primera fecha de liga del usuario: lo pendiente se firma solo. Devuelve true si firmó. */
+export function closeSponsorWindow(state: GameState, onNews?: (text: string) => void): boolean {
+  const me = findUser(state);
+  const pending = state.sponsorOffers;
+  if (!me || !pending) return false;
+  state.sponsorOffers = null;
+  if (pending.season !== state.season || me.finance.sponsor.season === state.season) return false;
+  autoSign(state, me, pending.offers, onNews);
+  return true;
+}
+
 /** El usuario elige una de las ofertas pendientes. */
 export function chooseSponsorOffer(state: GameState, index: number): ActionResult {
   const me = findUser(state);
   const pending = state.sponsorOffers;
-  if (!me || !pending || pending.season !== state.season) return { ok: false, reason: 'No hay ofertas para elegir.' };
+  if (!me || !pending || pending.season !== state.season || !sponsorWindowOpen(state)) return { ok: false, reason: 'No hay ofertas para elegir.' };
   const offer = pending.offers[index];
   if (!offer) return { ok: false, reason: 'Esa oferta no existe.' };
   const div = (['A', 'B', 'C'] as const).find((d) => state.divisions[d].teams.some((t) => t.id === me.id))!;
@@ -276,11 +334,24 @@ export function upgradeStadium(team: Team, key: StadiumUpgradeKey, ctx: FinanceC
   if (!canSpend(team)) return { ok: false, reason: LOCKOUT_REASON };
   const tier = STADIUM_UPGRADES.find((x) => x.key === key);
   if (!tier) return { ok: false, reason: 'Esa ampliación no existe.' };
+  if (team.stadium.expansion) return { ok: false, reason: 'Ya hay una obra en marcha: esperá a que termine.' };
   const cost = upgradeCost(team.stadium.capacity, key);
   if (team.budget < cost) return { ok: false, reason: 'No alcanza el presupuesto.' };
-  charge(team, ctx, 'estadio', cost, `${tier.label} del estadio (+${tier.add} lugares)`);
-  team.stadium.capacity += tier.add;
+  charge(team, ctx, 'estadio', cost, `${tier.label} del estadio (+${tier.add} lugares, ${tier.matches} fechas de obra)`);
+  team.stadium.expansion = { seats: tier.add, matchesLeft: tier.matches, total: tier.matches };
   return { ok: true, cost };
+}
+
+/** Cada partido del club descuenta una fecha de obra; al llegar a 0 se suman los lugares. Devuelve true si terminó. */
+export function advanceStadiumWork(team: Team, onNews?: (text: string) => void): boolean {
+  const e = team.stadium.expansion;
+  if (!e) return false;
+  e.matchesLeft--;
+  if (e.matchesLeft > 0) return false;
+  team.stadium.capacity += e.seats;
+  delete team.stadium.expansion;
+  onNews?.(`🏗️ Terminó la obra del estadio: ahora entran ${num(team.stadium.capacity)} personas (+${num(e.seats)}).`);
+  return true;
 }
 
 /** Renombra el estadio (HTML 3957, 3961: máx 30, vacío = no cambia). */

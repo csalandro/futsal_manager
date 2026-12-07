@@ -17,7 +17,7 @@ import { Unemployed } from './Unemployed';
 const TABS: { id: Tab; label: string; short: string; icon: (p: { size?: number }) => React.ReactNode }[] = [
   { id: 'home', label: 'Visión general', short: 'Inicio', icon: IconHome },
   { id: 'squad', label: 'Plantel', short: 'Plantel', icon: IconSquad },
-  { id: 'tactics', label: 'Tácticas', short: 'Tácticas', icon: IconTactics },
+  { id: 'tactics', label: 'Alineación', short: 'Alineación', icon: IconTactics },
   { id: 'table', label: 'Competición', short: 'Tabla', icon: IconTable },
   { id: 'fixture', label: 'Calendario', short: 'Fixture', icon: IconCalendar },
   { id: 'market', label: 'Mercado de pases', short: 'Mercado', icon: IconMarket },

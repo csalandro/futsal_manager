@@ -9,11 +9,12 @@ import { findTeam, userTeam } from '../engine/season';
 import { sellBlocker } from '../engine/squad';
 import { useGame, type MarketNotice } from '../store/gameStore';
 import { FinanceAlert } from './Club';
-import { money, ratingClass } from './format';
+import { contractInfo, money, ratingClass } from './format';
 
 type Sub = 'comprar' | 'vender' | 'cartera';
 type PosFilter = 'todas' | Position;
-type SortKey = 'precio-asc' | 'precio-desc' | 'rating' | 'potencial';
+type SortKey = 'precio-asc' | 'precio-desc' | 'rating' | 'potencial' | 'posicion';
+const POS_ORDER: Position[] = ['POR', 'CIE', 'ALA', 'PIV'];
 type Origin = 'todos' | 'libres' | 'clubes';
 
 const POS_LABEL: Record<Position, string> = { POR: 'Arquero', CIE: 'Cierre', ALA: 'Ala', PIV: 'Pívot' };
@@ -248,6 +249,8 @@ function Vender({ game, team, onNotice }: { game: GameState; team: Team; onNotic
     .filter((p) => pos === 'todas' || p.pos === pos)
     .sort((a, b) => {
       switch (sort) {
+        case 'posicion':
+          return POS_ORDER.indexOf(a.pos) - POS_ORDER.indexOf(b.pos) || b.rating - a.rating;
         case 'precio-asc':
           return a.value - b.value;
         case 'precio-desc':
@@ -342,6 +345,7 @@ function Vender({ game, team, onNotice }: { game: GameState; team: Team; onNotic
             <span>Orden</span>
             <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
               <option value="rating">Mejor rating</option>
+              <option value="posicion">Posición</option>
               <option value="potencial">Mayor potencial</option>
               <option value="precio-desc">Valor: mayor a menor</option>
               <option value="precio-asc">Valor: menor a mayor</option>
@@ -352,13 +356,19 @@ function Vender({ game, team, onNotice }: { game: GameState; team: Team; onNotic
           <table className="grid market">
             <thead>
               <tr>
-                <th>Pos</th>
+                <th>
+                  <button type="button" className="th-sort" aria-label="Ordenar por posición" title="Ordenar por posición" onClick={() => setSort('posicion')}>
+                    Pos{sort === 'posicion' ? ' ▾' : ''}
+                  </button>
+                </th>
                 <th className="left sticky">Jugador</th>
                 <th className="num">Edad</th>
                 <th className="num">Act</th>
                 <th className="num">Pot</th>
                 <th className="num">Valor</th>
-                <th className="num hide-sm">Contr.</th>
+                <th className="num" title="Temporadas de contrato que le quedan al jugador">
+                  Contrato
+                </th>
                 <th className="left">Transferible</th>
               </tr>
             </thead>
@@ -381,7 +391,16 @@ function Vender({ game, team, onNotice }: { game: GameState; team: Team; onNotic
                       <span className={`rating ghost ${ratingClass(p.potential)}`}>{p.potential}</span>
                     </td>
                     <td className="num">{money(p.value)}</td>
-                    <td className="num hide-sm">{p.contractYears}a</td>
+                    <td className="num">
+                      {(() => {
+                        const info = contractInfo(p.contractYears, game.season);
+                        return (
+                          <span className={info.cls} title={info.long}>
+                            {info.short}
+                          </span>
+                        );
+                      })()}
+                    </td>
                     <td className="left">
                       <button
                         type="button"

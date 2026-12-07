@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { attendanceSummary } from './AttendanceChart';
 import type { CompetitionKey, GameState, TeamRef } from '../domain/types';
 import { boardPressure, DT_AGE_RANGE, DT_NAME_MAX, dtReputation, titlesOf } from '../engine/dt';
 import { findTeam, userTeam } from '../engine/season';
@@ -262,12 +263,19 @@ function Historial({ game }: { game: GameState }) {
   const me = userTeam(game);
   const from = game.dt.tenures[game.dt.tenures.length - 1]?.fromSeason ?? 0;
   const rows = game.seasonHistory.filter((r) => (r.teamId ? r.teamId === me?.id : true) && r.season >= from).reverse();
+  const attendance = me ? attendanceSummary(me) : [];
   return (
     <section className="panel flush">
       <header className="panel-head">
         <h2>Historial de {me?.name ?? 'el club'}</h2>
         <span className="tag">{rows.length}</span>
       </header>
+      {attendance.length > 0 && (
+        <p className="muted small hint">
+          Asistencia promedio de local:{' '}
+          {attendance.map((a) => `T${a.season} ${a.avg.toLocaleString('es-AR')} (${Math.round(a.fill * 100)}%)`).join(' · ')}
+        </p>
+      )}
       {rows.length === 0 ? (
         <p className="empty">Todavía no completaste ninguna temporada en este club.</p>
       ) : (

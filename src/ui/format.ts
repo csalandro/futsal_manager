@@ -34,3 +34,18 @@ export function ratingClass(r: number): string {
   if (r >= 48) return 'r2';
   return 'r1';
 }
+
+/**
+ * Duración de contrato legible. `contractYears` cuenta las temporadas que le quedan incluida la actual:
+ * 1 = vence al terminar esta temporada (si no se renueva, se va libre).
+ */
+export function contractInfo(years: number, season: number): { short: string; long: string; cls: string } {
+  if (years <= 0) return { short: 'Vencido', long: 'Contrato vencido', cls: 'down' };
+  const until = season + years - 1;
+  const short = years === 1 ? 'Último año' : `${years} temp.`;
+  const long =
+    years === 1
+      ? `Vence al final de esta temporada (T${until}). Si no lo renovás, se va libre.`
+      : `${years} temporadas: vence al final de la temporada ${until}`;
+  return { short, long, cls: years === 1 ? 'down' : years === 2 ? 'warn-text' : '' };
+}

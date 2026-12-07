@@ -3,7 +3,7 @@ import type { DivisionId, GameState, Team } from '../domain/types';
 import { CURRENT_SAVE_VERSION, parseSave } from '../repo/saveSchema';
 import { ECONOMY, STADIUM_UPGRADES, STAFF } from './config';
 import {
-  canSpend, chooseSponsorOffer, computeAttendance, ensureSponsorOffers, fireStaff, hireCost, hireStaff,
+  advanceStadiumWork, canSpend, chooseSponsorOffer, computeAttendance, ensureSponsorOffers, fireStaff, hireCost, hireStaff,
   matchdayExpenses, processClubFinances, renameStadium, setTicketPrice, squadWages, staffWages, upgradeCost,
   upgradeStadium,
 } from './finance';
@@ -158,8 +158,12 @@ describe('estadio', () => {
       expect(cost).toBe(Math.round((cap * u.mult) / 10) * 10);
       const b = t.budget;
       expect(upgradeStadium(t, u.key, ctx)).toEqual({ ok: true, cost });
-      expect(t.stadium.capacity).toBe(cap + u.add);
+      expect(t.stadium.capacity).toBe(cap); // la capacidad se suma al terminar la obra
+      expect(t.stadium.expansion).toEqual({ seats: u.add, matchesLeft: u.matches, total: u.matches });
       expect(t.budget).toBe(b - cost);
+      for (let i = 0; i < u.matches; i++) advanceStadiumWork(t);
+      expect(t.stadium.capacity).toBe(cap + u.add);
+      expect(t.stadium.expansion).toBeUndefined();
     }
     expect(t.finance.totals.byConcept.estadio).toBeLessThan(0);
     t.budget = 0;
@@ -167,6 +171,74 @@ describe('estadio', () => {
     expect(renameStadium(t, 'x'.repeat(50))).toEqual({ ok: true });
     expect(t.stadium.name).toHaveLength(30);
     expect(renameStadium(t, '   ')).toMatchObject({ ok: false });
+  });
+});
+
+describe('obra del estadio', () => {
+  it('dura 3, 6 y 10 fechas, no admite otra obra y avisa al terminar', () => {
+    expect(STADIUM_UPGRADES.map((u) => u.matches)).toEqual([3, 6, 10]);
+    const t = newGame().divisions.A.teams[0];
+    t.budget = 1_000_000;
+    t.stadium.capacity = 1000;
+    upgradeStadium(t, 'small', ctx);
+    const b = t.budget;
+    expect(upgradeStadium(t, 'medium', ctx)).toMatchObject({ ok: false });
+    expect(t.budget).toBe(b);
+    const news: string[] = [];
+    expect(advanceStadiumWork(t, (x) => news.push(x))).toBe(false);
+    expect(advanceStadiumWork(t, (x) => news.push(x))).toBe(false);
+    expect(t.stadium.expansion?.matchesLeft).toBe(1);
+    expect(advanceStadiumWork(t, (x) => news.push(x))).toBe(true);
+    expect(t.stadium.capacity).toBe(1150);
+    expect(news).toHaveLength(1);
+    expect(upgradeStadium(t, 'medium', ctx)).toMatchObject({ ok: true });
+  });
+
+  it('cada partido descuenta una fecha, también si el club quedó en manos de la computadora', () => {
+    const t = newGame().divisions.A.teams[0];
+    t.budget = 1_000_000;
+    upgradeStadium(t, 'small', ctx);
+    processClubFinances(t, day(false), true);
+    expect(t.stadium.expansion?.matchesLeft).toBe(2);
+    // El usuario se fue del club: la obra no queda congelada.
+    processClubFinances(t, day(false), false);
+    expect(t.stadium.expansion?.matchesLeft).toBe(1);
+  });
+
+  it('jugando fechas de liga se completa y sale la noticia', () => {
+    const s = newGame();
+    const me = userTeam(s)!;
+    me.budget = 1_000_000;
+    upgradeStadium(me, 'small', { season: 1, matchday: 0 });
+    const cap = me.stadium.capacity;
+    for (let i = 0; i < 3; i++) playMatchday(s);
+    expect(me.stadium.expansion).toBeUndefined();
+    expect(me.stadium.capacity).toBe(cap + 150);
+    expect(s.news.some((n) => n.includes('Terminó la obra'))).toBe(true);
+  });
+});
+
+describe('registro de asistencia', () => {
+  it('guarda los partidos de local del usuario, acotado, y no los de visitante', () => {
+    const t = newGame().divisions.A.teams[0];
+    processClubFinances(t, day(false, 300), true);
+    expect(t.stadium.attendanceLog ?? []).toHaveLength(0);
+    processClubFinances(t, day(true, 321), true);
+    expect(t.stadium.attendanceLog).toEqual([{ season: 1, matchday: 0, attendance: 321, capacity: t.stadium.capacity }]);
+    processClubFinances(t, day(true, 400), false); // computadora: no se registra
+    expect(t.stadium.attendanceLog).toHaveLength(1);
+    for (let i = 0; i < ECONOMY.attendanceLogSize + 20; i++) processClubFinances(t, { ...day(true, i), matchday: i }, true);
+    expect(t.stadium.attendanceLog).toHaveLength(ECONOMY.attendanceLogSize);
+    expect(t.stadium.attendanceLog![ECONOMY.attendanceLogSize - 1].attendance).toBe(ECONOMY.attendanceLogSize + 19);
+  });
+
+  it('una temporada de liga deja un registro por cada partido de local del usuario', () => {
+    const s = newGame(77);
+    ensureSponsorOffers(s);
+    while (!isSeasonOver(s)) playMatchday(s);
+    const home = userTeam(s)!.stadium.attendanceLog!.filter((e) => e.season === 1 && e.matchday !== null);
+    expect(home).toHaveLength(s.divisions.A.schedule.length / 2);
+    for (const e of home) expect(e.attendance).toBeLessThanOrEqual(e.capacity);
   });
 });
 
@@ -255,6 +327,46 @@ describe('sponsors', () => {
     const cpu = s.divisions.A.teams.find((t) => t.id !== s.userTeamId)!;
     expect(cpu.finance.sponsor.season).toBe(2);
     expect(userTeam(s)!.finance.sponsor.season).toBe(1); // sigue con el anterior hasta elegir
+  });
+
+  it('LEPSalud es un sponsor posible', () => {
+    expect(ECONOMY.sponsorOffer.names).toContain('LEPSalud');
+  });
+
+  it('jugada la primera fecha sin elegir, se firma sola la de mayor perMatch y avisa', () => {
+    const s = newGame();
+    ensureSponsorOffers(s);
+    const offers = s.sponsorOffers!.offers;
+    const best = offers.reduce((b, o) => (o.perMatch > b.perMatch ? o : b));
+    playMatchday(s);
+    const me = userTeam(s)!;
+    expect(s.sponsorOffers).toBeNull();
+    expect(me.finance.sponsor).toEqual({ name: best.name, perMatch: best.perMatch, season: 1 });
+    expect(s.news.some((n) => n.includes(best.name) && n.includes('auspiciante'))).toBe(true);
+    // ya no se generan ni se pueden elegir ofertas en plena temporada
+    ensureSponsorOffers(s);
+    expect(s.sponsorOffers).toBeNull();
+    expect(chooseSponsorOffer(s, 0)).toMatchObject({ ok: false });
+  });
+
+  it('si ya eligió antes de la primera fecha, no se pisa', () => {
+    const s = newGame();
+    ensureSponsorOffers(s);
+    const chosen = s.sponsorOffers!.offers[1];
+    chooseSponsorOffer(s, 1);
+    playMatchday(s);
+    expect(userTeam(s)!.finance.sponsor.name).toBe(chosen.name);
+  });
+
+  it('con la temporada en marcha y sin sponsor de la temporada (partida vieja) firma sola la mejor', () => {
+    const s = newGame();
+    playMatchday(s);
+    playMatchday(s);
+    const me = userTeam(s)!;
+    me.finance.sponsor.season = 0;
+    ensureSponsorOffers(s);
+    expect(s.sponsorOffers).toBeNull();
+    expect(me.finance.sponsor.season).toBe(s.season);
   });
 });
 

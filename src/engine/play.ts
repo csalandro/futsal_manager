@@ -7,7 +7,7 @@
 import type { DivisionId, GameState, MatchEvent, MatchResult, Team } from '../domain/types';
 import { DISCIPLINE, FORM } from './config';
 import { recordCareerMatch } from './dt';
-import { computeAttendance, medicalLevels, medicRecoveryMult, processClubFinances } from './finance';
+import { closeSponsorWindow, computeAttendance, medicalLevels, medicRecoveryMult, processClubFinances } from './finance';
 import { simulateMatch, type SimulatedMatch } from './match';
 import { isRivalMatch, recordH2H } from './rivalry';
 import type { Rng } from './rng';
@@ -204,6 +204,9 @@ export function playFixture(state: GameState, home: Team, away: Team, ctx: Fixtu
   // Plata (HTML 563-592): la asistencia sale del estadio del local; clásico del usuario (HTML 1176) con el h2h previo.
   const division = ctx.league?.division ?? teamDivision(state, home.id) ?? 'C';
   const attendance = computeAttendance(home, division, rng, isRivalMatch(state, home.id, away.id));
+  // Jugada la primera fecha de liga se cierra la ventana de auspiciantes: lo que no se eligió se firma solo
+  // (antes de cobrar, así esta fecha ya paga el sponsor nuevo).
+  if (isUser && ctx.league) closeSponsorWindow(state, (text) => pushNews(state, text));
   for (const t of [home, away]) {
     if (isGuestTeam(state, t.id)) continue;
     const mine = t.id === userId;

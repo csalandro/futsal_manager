@@ -101,6 +101,14 @@ export interface SponsorOffer {
   bonus: number;
 }
 
+export interface AttendanceEntry {
+  season: number;
+  /** Fecha de liga; null en copas y playoffs. */
+  matchday: number | null;
+  attendance: number;
+  capacity: number;
+}
+
 export type StaffKey = 'trainers' | 'medics' | 'doctors' | 'scouts' | 'youthCoaches';
 export type StaffCounts = Record<StaffKey, number>;
 
@@ -127,7 +135,14 @@ export interface Team {
   tactic: Tactic;
   morale: number; // 0..100
   budget: number;
-  stadium: { name: string; capacity: number };
+  stadium: {
+    name: string;
+    capacity: number;
+    /** Obra en curso: lugares que se suman al terminar y fechas que faltan (una por partido del club). */
+    expansion?: { seats: number; matchesLeft: number; total: number };
+    /** Asistencia de los partidos de local del usuario (los más nuevos al final, acotado). */
+    attendanceLog?: AttendanceEntry[];
+  };
   record: TeamRecord;
   /** Pateadores de penales, en orden (máx 5 ids). Vacío = patean los mejores. */
   penaltyTakers: string[];

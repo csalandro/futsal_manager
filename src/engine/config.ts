@@ -7,11 +7,16 @@ export const MATCH = {
   baseGoalsPerTeam: 2.8,
   /** Sensibilidad de los goles esperados a la diferencia de fuerza: λ = μ·exp(k·Δ). */
   strengthSensitivity: 0.045,
+  /** Tope de la diferencia de fuerza efectiva: Δ' = D·tanh(Δ/D), así las brechas enormes saturan. */
+  diffCap: 15,
+  /** "Administrar el resultado": en el 2º tiempo el que gana por n goles baja su λ un 15% por gol (piso 0,4). */
+  manageLeadStep: 0.15,
+  manageLeadFloor: 0.4,
   /** Ventaja de jugar de local, en puntos de fuerza. */
   homeAdvantage: 3,
   /** Límites de λ para evitar resultados absurdos. */
-  minLambda: 0.3,
-  maxLambda: 9,
+  minLambda: 0.6,
+  maxLambda: 4.5,
   /** Eventos de color (no gol) por equipo y partido, como tasas de Poisson. */
   chancesPerTeam: 5,
   savesPerTeam: 3,
@@ -131,7 +136,7 @@ export const ECONOMY = {
     names: [
       'Supermercados Norte', 'Neumáticos Rivera', 'Constructora del Sur', 'Banco Alfa', 'Cervecería del Puerto',
       'Automotores Central', 'Textil Andina', 'Distribuidora La Unión', 'Ferretería Belgrano', 'Seguros Patagonia',
-      'Lácteos San Martín', 'Combustibles Costa', 'Inmobiliaria Vista', 'Electrodomésticos Rex', 'Panificados El Trigal',
+      'Lácteos San Martín', 'Combustibles Costa', 'Inmobiliaria Vista', 'Electrodomésticos Rex', 'Panificados El Trigal', 'LEPSalud',
     ],
   },
   /** Fechas seguidas en rojo para que la directiva restrinja los gastos (HTML 562). */
@@ -139,15 +144,18 @@ export const ECONOMY = {
   /** Movimientos que se guardan en el historial: el usuario y la computadora. */
   logSizeUser: 60,
   logSizeCpu: 15,
+  /** Partidos de local del usuario con asistencia guardada (para el gráfico del estadio). */
+  attendanceLogSize: 200,
 } as const;
 
-/** Ampliaciones de estadio (HTML 593-597): costo = capacidad · mult, redondeado a 10. */
+/** Ampliaciones de estadio (HTML 593-597): costo = capacidad · mult, redondeado a 10. `matches` = fechas que dura la obra. */
 export const STADIUM_UPGRADES = [
-  { key: 'small', label: 'Ampliación chica', add: 150, mult: 5 },
-  { key: 'medium', label: 'Ampliación mediana', add: 400, mult: 12 },
-  { key: 'large', label: 'Ampliación grande', add: 900, mult: 24 },
+  { key: 'small', label: 'Ampliación chica', add: 150, mult: 5, matches: 3 },
+  { key: 'medium', label: 'Ampliación mediana', add: 400, mult: 12, matches: 6 },
+  { key: 'large', label: 'Ampliación grande', add: 900, mult: 24, matches: 10 },
 ] as const;
 export type StadiumUpgradeKey = (typeof STADIUM_UPGRADES)[number]['key'];
+export const CLUB_NAME_MAX = 24; // nombre del club editable al empezar
 export const STADIUM_NAME_MAX = 30; // HTML 3957: maxlength="30"
 
 /** Empleados (HTML 3988-3994). Costo de contratar = 5000 + 3500 · cantidad actual (HTML 3998). */
