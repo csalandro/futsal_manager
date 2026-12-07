@@ -8,7 +8,7 @@ import { defaultTicketPrice, ensureSponsorOffers, generateSponsorOffers, pickBes
 import { refreshWatchlist, tickMarket } from './market';
 import { computeSeasonObjective } from './objective';
 import { createRng, shuffle, type Rng } from './rng';
-import { bestAvailableFive, type ActionResult } from './squad';
+import { bestAvailableFive, sanitizeBench, type ActionResult } from './squad';
 import { standings } from './standings';
 import { findTeam, pushNews, teamDivision, userTeam } from './world';
 
@@ -238,6 +238,8 @@ function releaseClubToAi(state: GameState, team: Team, rng: Rng, withSponsor: bo
   team.training = [];
   team.trainingIntensity = {};
   team.lineup = bestAvailableFive(team);
+  team.bench = undefined;
+  sanitizeBench(team, true);
   const div = teamDivision(state, team.id);
   if (div) team.finance.ticketPrice = defaultTicketPrice(div);
   if (withSponsor && div && team.finance.sponsor.season < state.season) {
@@ -300,6 +302,8 @@ export function acceptJobOffer(state: GameState, teamId: string): ActionResult {
   state.dt.jobOffers = [];
   state.dt.offersKey = null;
   club.lineup = bestAvailableFive(club);
+  club.bench = undefined;
+  sanitizeBench(club, true);
   openTenure(state);
   state.objective = computeSeasonObjective(state);
   state.rngState = rng.state();

@@ -139,8 +139,9 @@ export function newDtProfile(seed: number): DtProfile {
 
 function generateSquad(rng: Rng, baseLevel: number): Player[] {
   const squad: Player[] = [generatePlayer(rng, 'POR', baseLevel), generatePlayer(rng, 'POR', baseLevel - 6)];
+  // 14 jugadores: alcanza para convocar 5 titulares + 9 suplentes.
   for (const pos of ['CIE', 'ALA', 'PIV'] as const) {
-    for (let i = 0; i < 3; i++) squad.push(generatePlayer(rng, pos, baseLevel));
+    for (let i = 0; i < 4; i++) squad.push(generatePlayer(rng, pos, baseLevel));
   }
   return squad;
 }

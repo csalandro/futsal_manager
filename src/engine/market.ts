@@ -456,17 +456,22 @@ function refreshClubListings(state: GameState, rng: Rng): void {
 function rollOffers(state: GameState, me: Team, rng: Rng): void {
   const m = state.market;
   m.offers = m.offers.filter((o) => me.squad.some((p) => p.id === o.playerId && p.transferListed));
-  if (m.offers.length >= MARKET.offers.max || !rng.chance(MARKET.offers.chancePerDay)) return;
-  const eligible = me.squad.filter((p) => p.transferListed && !m.offers.some((o) => o.playerId === p.id) && sellBlocker(me, p) === null);
-  if (eligible.length === 0) return;
-  const p = rng.pick(eligible);
-  const [lo, hi] = p.contractYears <= 1 ? MARKET.offers.shortContract : MARKET.offers.longContract;
-  const price = Math.round((playerValue(p.rating) * rng.int(lo, hi)) / 100 / 100) * 100;
-  const clubs = allTeams(state).filter((c) => c.id !== me.id && c.squad.length < SQUAD.max && c.budget >= price);
-  if (clubs.length === 0) return;
-  const club = rng.pick(clubs);
-  m.offers.push({ playerId: p.id, teamId: club.id, price });
-  pushNews(state, `💰 ${club.name} ofreció ${money(price)} por ${p.name}.`);
+  // Cada transferible tiene su propia chance por día, así poner a varios en venta trae varias ofertas.
+  const eligible = shuffled(
+    me.squad.filter((p) => p.transferListed && !m.offers.some((o) => o.playerId === p.id) && sellBlocker(me, p) === null),
+    rng,
+  );
+  for (const p of eligible) {
+    if (m.offers.length >= MARKET.offers.max) return;
+    if (!rng.chance(MARKET.offers.chancePerDay)) continue;
+    const [lo, hi] = p.contractYears <= 1 ? MARKET.offers.shortContract : MARKET.offers.longContract;
+    const price = Math.round((playerValue(p.rating) * rng.int(lo, hi)) / 100 / 100) * 100;
+    const clubs = allTeams(state).filter((c) => c.id !== me.id && c.squad.length < SQUAD.max && c.budget >= price);
+    if (clubs.length === 0) continue;
+    const club = rng.pick(clubs);
+    m.offers.push({ playerId: p.id, teamId: club.id, price });
+    pushNews(state, `💰 ${club.name} ofreció ${money(price)} por ${p.name}.`);
+  }
 }
 
 /**

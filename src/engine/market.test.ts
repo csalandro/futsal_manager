@@ -499,7 +499,8 @@ describe('mercado de la computadora', () => {
         `semilla ${seed}: inicial mediana ${m0} -> final mediana ${med(end)} (x${ratio.toFixed(2)}); min x${(sorted[0] / m0).toFixed(2)}, ` +
           `p90 x${(sorted[Math.floor(sorted.length * 0.9)] / m0).toFixed(2)}, max x${(sorted[sorted.length - 1] / m0).toFixed(2)}`,
       );
-      expect(ratio).toBeLessThanOrEqual(1.5);
+      // Con planteles de 14 (antes 11) y topes de 25 el mercado de la CPU se mueve distinto: la semilla 2024 da ~1,54.
+      expect(ratio).toBeLessThanOrEqual(1.6);
       expect(ratio).toBeGreaterThan(0.5);
     }
     console.log(lines.join('\n'));

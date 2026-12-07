@@ -67,13 +67,25 @@ export const INJURY = {
 /** Fatiga a partir de la cual un jugador no puede ser titular (HTML 776-802: FATIGUE_BLOCK). */
 export const FATIGUE_BLOCK = 90;
 
+/** Fatiga que suma a un suplente convocado por partido (× multiplicador de presión). Los titulares suman 10. */
+export const BENCH_FATIGUE = 4;
+/**
+ * Los suplentes juegan pocos minutos: se cansan hasta este tope y no más. Un titular cansado que pasa al banco
+ * recupera a medias (BENCH_RECOVERY por fecha) hasta bajar a ese tope; para descansar del todo hay que no convocarlo.
+ */
+export const BENCH_FATIGUE_CAP = 35;
+export const BENCH_RECOVERY = 8;
+
 /** Plantel y contratos (HTML 318-367). */
 export const SQUAD = {
   /** Mínimo para poder despedir (HTML 344: no se despide con 6 o menos). */
   minAfterFire: 6,
   /** Mínimo con el que arranca cada temporada (se completa con juveniles). */
   minSeason: 10,
-  max: 20,
+  /** Tope del plantel. */
+  max: 25,
+  /** Convocados por partido: 5 titulares + 9 suplentes. */
+  benchMax: 9,
   maxContractYears: 5,
   renewCostShare: 0.25,
 } as const;
@@ -212,8 +224,10 @@ export const MARKET = {
   contractYears: [2, 4],
   /** Ofertas por jugadores transferibles (HTML 4116-4137). */
   offers: {
-    max: 4,
-    chancePerDay: 0.4,
+    /** Ofertas abiertas a la vez. */
+    max: 8,
+    /** Chance por día de que llegue una oferta, para cada transferible por separado. */
+    chancePerDay: 0.6,
     /** Multiplicador del valor: contrato de 1 año o menos 0,60-0,85; si no, 0,85-1,20 (en centésimas). */
     shortContract: [60, 85],
     longContract: [85, 120],

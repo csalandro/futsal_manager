@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { GameState, MatchEvent, Team } from '../domain/types';
 import { parseSave, CURRENT_SAVE_VERSION } from '../repo/saveSchema';
-import { FATIGUE_BLOCK, SQUAD } from './config';
+import { BENCH_FATIGUE, BENCH_FATIGUE_CAP, BENCH_RECOVERY, FATIGUE_BLOCK, SQUAD } from './config';
 import { createNewGame } from './generate';
 import { composeMatch, penaltyShootout, penaltyTakerOrder, simulateHalf, simulateMatch, type SimulatedMatch } from './match';
 import { createRng } from './rng';
 import { playMatchday, startNewSeason, userNextFixture, userTeam } from './season';
 import {
-  bestAvailableFive, firePlayer, isAvailable, lineupIssues, renewContract, renewCost, severanceCost, setPlayerNumber,
+  benchAdd, benchPlayers, benchSwap, bestAvailableFive, firePlayer, placeStarter, sanitizeBench, isAvailable, lineupIssues, renewContract, renewCost, severanceCost, setPlayerNumber,
 } from './squad';
 
 function newGame(seed = 77): GameState {
@@ -344,5 +344,151 @@ describe('migración de guardado 1 → 2', () => {
     const raw = JSON.parse(JSON.stringify(createNewGame(5, 'DT')));
     raw.version = 99;
     expect(parseSave(raw)).toBeNull();
+  });
+});
+
+/** Suma jugadores de campo clonados hasta tener `n` en el plantel. */
+function growSquad(t: Team, n: number) {
+  const base = t.squad.filter((p) => p.pos !== 'POR');
+  for (let i = 0; t.squad.length < n; i++) {
+    t.squad.push({ ...base[i % base.length], id: `extra${i}`, number: 60 + i, injury: null, suspension: 0, fatigue: 0, stats: { ...base[0].stats } });
+  }
+}
+
+describe('banco de suplentes (14 convocados) y fatiga', () => {
+  it('el tope del plantel es 25 y los planteles generados arrancan con 14 (con arquero suplente)', () => {
+    expect(SQUAD.max).toBe(25);
+    expect(SQUAD.benchMax).toBe(9);
+    const t = userTeam(newGame())!;
+    expect(t.squad.length).toBeGreaterThanOrEqual(5 + SQUAD.benchMax);
+    expect(t.squad.filter((p) => p.pos === 'POR').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('sanitizeBench: saca titulares, repetidos, ids ajenos, lesionados y fatigados; sin fill respeta la elección', () => {
+    const t = userTeam(newGame())!;
+    const field = t.squad.filter((p) => !t.lineup.includes(p.id));
+    const [a, b, c, d] = field;
+    b.injury = { type: 'x', matchesLeft: 2 };
+    c.fatigue = FATIGUE_BLOCK;
+    t.bench = [a.id, a.id, b.id, c.id, t.lineup[1]!, 'no-existe', d.id];
+    sanitizeBench(t);
+    expect(t.bench).toEqual([a.id, d.id]);
+  });
+
+  it('sanitizeBench con fill completa 9, incluye un arquero suplente y no repite ni usa no disponibles', () => {
+    const t = userTeam(newGame())!;
+    growSquad(t, 18);
+    t.bench = undefined;
+    const injured = t.squad.find((p) => !t.lineup.includes(p.id) && p.pos !== 'POR')!;
+    injured.injury = { type: 'x', matchesLeft: 2 };
+    sanitizeBench(t, true);
+    const bench = benchPlayers(t);
+    expect(bench).toHaveLength(SQUAD.benchMax);
+    expect(new Set(t.bench).size).toBe(SQUAD.benchMax);
+    expect(bench.some((p) => p.pos === 'POR')).toBe(true);
+    expect(bench.every((p) => isAvailable(p) && !t.lineup.includes(p.id))).toBe(true);
+    expect(t.bench).not.toContain(injured.id);
+  });
+
+  it('con plantel chico el banco queda con lo que hay', () => {
+    const t = userTeam(newGame())!;
+    t.squad = t.squad.slice(0, 8);
+    t.lineup = bestAvailableFive(t);
+    sanitizeBench(t, true);
+    expect(t.bench!.length).toBe(3);
+  });
+
+  it('benchAdd respeta el tope de 9 y la disponibilidad; benchSwap y placeStarter mueven entre recuadros', () => {
+    const t = userTeam(newGame())!;
+    growSquad(t, 22);
+    t.lineup = bestAvailableFive(t);
+    t.bench = [];
+    const out = t.squad.filter((p) => !t.lineup.includes(p.id));
+    for (const p of out.slice(0, SQUAD.benchMax)) expect(benchAdd(t, p.id)).toBe(true);
+    expect(benchAdd(t, out[SQUAD.benchMax].id)).toBe(false); // banco lleno
+    // intercambio suplente <-> no convocado
+    expect(benchSwap(t, out[0].id, out[SQUAD.benchMax].id)).toBe(true);
+    expect(t.bench).toContain(out[SQUAD.benchMax].id);
+    expect(t.bench).not.toContain(out[0].id);
+    // un suplente sube a titular: el desplazado ocupa su lugar en el banco
+    const sub = benchPlayers(t).find((p) => p.pos !== 'POR')!;
+    const displaced = t.lineup[1]!;
+    placeStarter(t, 1, sub.id);
+    expect(t.lineup[1]).toBe(sub.id);
+    expect(t.bench).toContain(displaced);
+    expect(t.bench).not.toContain(sub.id);
+    expect(t.bench).toHaveLength(SQUAD.benchMax);
+    // titular baja con el banco lleno: queda no convocado
+    placeStarter(t, 2, null);
+    expect(t.bench).toHaveLength(SQUAD.benchMax);
+    expect(t.lineup[2]).toBeNull();
+  });
+
+  it('titular baja al banco si hay lugar', () => {
+    const t = userTeam(newGame())!;
+    t.bench = [];
+    const id = t.lineup[3]!;
+    placeStarter(t, 3, null);
+    expect(t.bench).toEqual([id]);
+  });
+
+  it('fatiga: titulares +10, suplentes convocados +4 (con tope), no convocados recuperan; los suplentes suman partido jugado', () => {
+    const s = newGame();
+    const t = userTeam(s)!;
+    growSquad(t, 18);
+    sanitizeBench(t, true);
+    const starters = t.lineup.map((id) => t.squad.find((p) => p.id === id)!);
+    const bench = benchPlayers(t);
+    const out = t.squad.filter((p) => !starters.includes(p) && !bench.includes(p));
+    for (const p of t.squad) p.fatigue = 20;
+    // Un suplente que viene cansado (ex titular) recupera a medias en el banco, sin bajar del tope.
+    const tired = bench[0];
+    tired.fatigue = 60;
+    const gp = new Map(t.squad.map((p) => [p.id, p.stats.gamesPlayed]));
+    const mult = 1; // presión media
+    t.tactic.press = 'media';
+    playMatchday(s);
+    const sameStarters = starters.filter((p) => t.lineup.includes(p.id));
+    for (const p of sameStarters) {
+      expect(p.fatigue).toBe(20 + 10 * mult);
+      expect(p.stats.gamesPlayed).toBe(gp.get(p.id)! + 1);
+    }
+    expect(tired.fatigue).toBe(60 - BENCH_RECOVERY);
+    for (const p of bench) {
+      if (p !== tired) expect(p.fatigue).toBe(Math.min(BENCH_FATIGUE_CAP, 20 + BENCH_FATIGUE * mult));
+      expect(p.stats.gamesPlayed).toBe(gp.get(p.id)! + 1);
+    }
+    expect(out.length).toBeGreaterThan(0);
+    for (const p of out) {
+      expect(p.fatigue).toBeLessThan(20);
+      expect(p.stats.gamesPlayed).toBe(gp.get(p.id)!);
+    }
+    expect(BENCH_FATIGUE).toBeLessThan(10);
+  });
+
+  it('con 14 convocados fijos el plantel no se funde: los suplentes no pasan del tope', () => {
+    const s = newGame();
+    const t = userTeam(s)!;
+    sanitizeBench(t, true);
+    for (let i = 0; i < 15; i++) playMatchday(s);
+    for (const p of benchPlayers(t)) expect(p.fatigue).toBeLessThanOrEqual(Math.max(BENCH_FATIGUE_CAP, 0) + 10);
+  });
+
+  it('partida vieja sin banco: al jugar se arma solo (9 suplentes); la computadora convoca 9 antes de cada partido', () => {
+    const s = newGame();
+    const t = userTeam(s)!;
+    delete t.bench;
+    const rival = userNextFixture(s)!;
+    const cpu = rival.home.id === t.id ? rival.away : rival.home;
+    playMatchday(s);
+    expect(t.bench).toHaveLength(SQUAD.benchMax);
+    expect(cpu.bench).toHaveLength(SQUAD.benchMax);
+  });
+
+  it('una partida sin bench en el JSON carga igual (campo opcional)', () => {
+    const raw = JSON.parse(JSON.stringify(createNewGame(5, 'DT')));
+    for (const d of ['A', 'B', 'C']) for (const t of raw.divisions[d].teams) delete t.bench;
+    const loaded = parseSave(raw)!;
+    expect(loaded.divisions.A.teams[0].bench).toBeUndefined();
   });
 });

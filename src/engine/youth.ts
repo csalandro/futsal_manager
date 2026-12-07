@@ -51,7 +51,7 @@ export function ageAcademy(state: GameState, team: Team, isUser: boolean, rng: R
   const leaving = team.academy.filter((p) => p.age >= YOUTH.promoteAge);
   team.academy = team.academy.filter((p) => p.age < YOUTH.promoteAge);
   for (const p of leaving) {
-    // Si el plantel no tiene arquero se reserva un lugar: después se agrega uno obligatorio y no debe pasar de 20.
+    // Si el plantel no tiene arquero se reserva un lugar: después se agrega uno obligatorio y no debe pasar del tope (SQUAD.max).
     const needsGkSlot = p.pos !== 'POR' && !team.squad.some((x) => x.pos === 'POR');
     if (canAddPlayer(team) && (!needsGkSlot || team.squad.length < SQUAD.max - 1)) {
       intoSquad(team, p, rng);
@@ -105,6 +105,7 @@ export function demoteToAcademy(team: Team, playerId: string): ActionResult {
   if (why) return { ok: false, reason: why };
   team.squad = team.squad.filter((x) => x.id !== playerId);
   team.lineup = team.lineup.map((id) => (id === playerId ? null : id));
+  if (team.bench) team.bench = team.bench.filter((id) => id !== playerId);
   team.penaltyTakers = team.penaltyTakers.filter((id) => id !== playerId);
   dropFromTraining(team, playerId);
   delete p.transferListed;

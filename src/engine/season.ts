@@ -13,7 +13,7 @@ import { computeSeasonObjective, evaluateObjective } from './objective';
 import { updateMorale } from './play';
 import { createRng, type Rng } from './rng';
 import { doubleRoundRobin } from './schedule';
-import { bestAvailableFive } from './squad';
+import { bestAvailableFive, sanitizeBench } from './squad';
 import { emptyRecord, standings } from './standings';
 import { processTraining } from './training';
 import { ageAcademy } from './youth';
@@ -209,6 +209,8 @@ function rollTeamOver(state: GameState, team: Team, isUser: boolean, rng: Rng): 
   team.penaltyTakers = team.penaltyTakers.filter((id) => ids.has(id));
   team.record = emptyRecord();
   team.lineup = bestAvailableFive(team);
+  team.bench = undefined; // plantel nuevo: se vuelve a convocar
+  sanitizeBench(team, true);
 }
 
 /**

@@ -101,7 +101,7 @@ describe('cantera: envejecimiento anual y promoción obligatoria', () => {
     expect(s.news.some((n) => n.includes('promovido obligatoriamente'))).toBe(true);
   });
 
-  it('con el plantel en 20 el que cumple 19 queda libre (tope de 20)', () => {
+  it('con el plantel lleno el que cumple 19 queda libre (tope SQUAD.max = 25)', () => {
     const s = newGame();
     const t = userWith(s);
     const rng = createRng(9);
@@ -351,6 +351,7 @@ describe('entrenamiento individual', () => {
     bench.fatigue = 0;
     t.training = [bench.id];
     t.trainingIntensity[bench.id] = 'intensa';
+    t.bench = []; // no convocado: si fuera suplente también sumaría la fatiga del banco
     playNextStep(s); // fecha 1: descansa (0) y el entrenamiento suma 5
     expect(bench.fatigue).toBe(TRAINING.intensities.intensa.fatigueCost);
   });
@@ -678,7 +679,7 @@ describe('clubes condenados al descenso de C', () => {
     expect(s.userTeamId).toBe(s.divisions.A.teams[0].id);
   });
 
-  it('tras varias temporadas el usuario siempre dirige un club existente y ningún plantel pasa de 20', () => {
+  it('tras varias temporadas el usuario siempre dirige un club existente y ningún plantel pasa del tope', () => {
     const s = newGame(3);
     for (let season = 0; season < 6; season++) {
       playSeason(s);

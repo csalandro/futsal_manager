@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import type { GameState, StaffKey, Tactic, Team, TrainingIntensity } from '../domain/types';
-import { CLUB_NAME_MAX, type StadiumUpgradeKey } from '../engine/config';
+import { validateClubName } from '../engine/clubName';
+import type { StadiumUpgradeKey } from '../engine/config';
 import {
   chooseSponsorOffer, ensureSponsorOffers, fireStaff, hireStaff, medicalLevels, recordMovement, renameStadium,
   setTicketPrice, upgradeStadium, type FinanceCtx,
@@ -15,7 +16,8 @@ import { createRng, randomSeed } from '../engine/rng';
 import { isSeasonOver, playNextStep, pushNews, startNewSeason, userNextFixture, userTeam, waitForOffers } from '../engine/season';
 import type { ActionResult } from '../engine/squad';
 import {
-  bestAvailableFive, firePlayer, lineupIssues, movePenaltyTaker, renewContract, setPlayerNumber, togglePenaltyTaker,
+  benchAdd, benchRemove, benchSwap, bestAvailableFive, firePlayer, lineupIssues, movePenaltyTaker, placeStarter, renewContract,
+  sanitizeBench, setPlayerNumber, togglePenaltyTaker,
 } from '../engine/squad';
 import { setTrainingIntensity, toggleTraining, upgradeTrainingFacility } from '../engine/training';
 import { demoteToAcademy, promoteYouth, sellYouth, upgradeAcademy } from '../engine/youth';
@@ -67,6 +69,8 @@ interface Store {
   newGame(dtName: string, slot: number): void;
   /** Elige club; `clubName` (opcional) renombra el club antes de empezar. */
   pickTeam(teamId: string, clubName?: string): Promise<void>;
+  /** Renombra un club antes de empezar (pantalla de elegir equipo). Devuelve el error o null. */
+  renameTeam(teamId: string, name: string): string | null;
   loadGame(slot: number): Promise<void>;
   deleteSave(slot: number): Promise<void>;
   persist(): Promise<void>;
@@ -95,6 +99,12 @@ interface Store {
   setTactic(patch: Partial<Tactic>): void;
   /** Pone en la alineación a los mejores disponibles. */
   autoLineup(): void;
+  /** Convoca (true) o deja de convocar (false) a un jugador al banco. */
+  setBenched(playerId: string, benched: boolean): void;
+  /** Intercambia un suplente por un no convocado. */
+  swapBench(benchId: string, outId: string): void;
+  /** Completa el banco si no existe (partidas viejas) y saca ids inválidos. */
+  ensureBench(): void;
   /** Las acciones de plantel devuelven un mensaje de error (o null si salió bien). */
   renewContract(playerId: string): string | null;
   firePlayer(playerId: string): string | null;
@@ -135,6 +145,8 @@ interface Store {
   waitForOffers(): Promise<void>;
 }
 
+const allTeams = (g: GameState): Team[] => (['A', 'B', 'C'] as const).flatMap((d) => g.divisions[d].teams);
+
 let saving: Promise<void> | null = null;
 let saveQueued = false;
 
@@ -164,20 +176,41 @@ export const useGame = create<Store>()(
       set({ game, slot, screen: 'pickTeam', tab: 'home', live: null, error: null });
     },
 
+    renameTeam(teamId, name) {
+      let error: string | null = null;
+      set((s) => {
+        // Solo antes de empezar: sin club elegido y sin carrera en marcha.
+        if (!s.game || s.game.userTeamId || s.screen !== 'pickTeam') {
+          error = 'Los nombres solo se pueden editar antes de empezar la partida.';
+          return;
+        }
+        const team = allTeams(s.game).find((t) => t.id === teamId);
+        if (!team) {
+          error = 'No existe ese club.';
+          return;
+        }
+        const v = validateClubName(name, allTeams(s.game), teamId);
+        if (v.name === null) {
+          error = v.error;
+          return;
+        }
+        team.name = v.name;
+      });
+      return error;
+    },
+
     async pickTeam(teamId, clubName) {
       let error: string | null = null;
       set((s) => {
         if (!s.game) return;
         const chosen = (['A', 'B', 'C'] as const).flatMap((d) => s.game!.divisions[d].teams).find((t) => t.id === teamId);
         if (chosen && clubName !== undefined) {
-          const name = clubName.trim().replace(/\s+/g, ' ').slice(0, CLUB_NAME_MAX);
-          const taken = (['A', 'B', 'C'] as const)
-            .flatMap((d) => s.game!.divisions[d].teams)
-            .some((t) => t.id !== teamId && t.name.toLowerCase() === name.toLowerCase());
-          if (!name) error = 'El nombre del club no puede quedar vacío.';
-          else if (taken) error = 'Ya hay otro club con ese nombre.';
-          else chosen.name = name;
-          if (error) return;
+          const v = validateClubName(clubName, allTeams(s.game), teamId);
+          if (v.name === null) {
+            error = v.error;
+            return;
+          }
+          chosen.name = v.name;
         }
         const div = (['A', 'B', 'C'] as const).find((d) => s.game!.divisions[d].teams.some((t) => t.id === teamId));
         s.game.userTeamId = teamId;
@@ -344,10 +377,8 @@ export const useGame = create<Store>()(
       set((s) => {
         const team = s.game && userTeam(s.game);
         if (!team) return;
-        // Si el jugador ya estaba en otro puesto, se intercambian.
-        const prev = team.lineup.indexOf(playerId);
-        if (playerId && prev >= 0) team.lineup[prev] = team.lineup[index];
-        team.lineup[index] = playerId;
+        // Si el jugador ya estaba en otro puesto, se intercambian; el desplazado va al banco si corresponde.
+        placeStarter(team, index, playerId);
       });
       void get().persist();
     },
@@ -362,9 +393,34 @@ export const useGame = create<Store>()(
     autoLineup() {
       set((s) => {
         const team = s.game && userTeam(s.game);
-        if (team) team.lineup = bestAvailableFive(team);
+        if (!team) return;
+        team.lineup = bestAvailableFive(team);
+        team.bench = undefined;
+        sanitizeBench(team, true); // 9 suplentes: los mejores disponibles, con un arquero si hay
       });
       void get().persist();
+    },
+    setBenched(playerId, benched) {
+      set((s) => {
+        const team = s.game && userTeam(s.game);
+        if (!team) return;
+        if (benched) benchAdd(team, playerId);
+        else benchRemove(team, playerId);
+      });
+      void get().persist();
+    },
+    swapBench(benchId, outId) {
+      set((s) => {
+        const team = s.game && userTeam(s.game);
+        if (team) benchSwap(team, benchId, outId);
+      });
+      void get().persist();
+    },
+    ensureBench() {
+      set((s) => {
+        const team = s.game && userTeam(s.game);
+        if (team) sanitizeBench(team);
+      });
     },
 
     renewContract(playerId) {

@@ -132,6 +132,8 @@ export interface Team {
   squad: Player[];
   /** 5 ids: [arquero, 4 de campo]; null = vacío */
   lineup: (string | null)[];
+  /** Ids de los suplentes convocados (hasta SQUAD.benchMax). Ausente (partidas viejas) = se autocompleta antes de jugar. */
+  bench?: string[];
   tactic: Tactic;
   morale: number; // 0..100
   budget: number;

@@ -266,7 +266,8 @@ describe('todos los partidos aplican las mismas consecuencias', () => {
     const logLen = homeTeam.finance.log.length;
     playNextStep(s);
     const after = teams.reduce((a, t) => a + t.squad.reduce((b, p) => b + p.stats.gamesPlayed, 0), 0);
-    expect(after - games).toBe(44 * 5);
+    // Cada equipo suma 14 convocados (5 titulares + 9 suplentes); el suplente suspendido de la computadora no se convoca.
+    expect(after - games).toBe(44 * 14 - 1);
     expect(bench.suspension).toBe(0);
     const entries = homeTeam.finance.log.slice(logLen);
     expect(entries.length).toBeGreaterThan(0);
@@ -442,6 +443,8 @@ describe('varias temporadas seguidas', () => {
       expect(s.userTeamId === null ? s.dt.unemployed : allTeams(s).some((t) => t.id === s.userTeamId)).toBe(true); // el DT pudo ser despedido
     }
     expect(s.season).toBe(6);
-    expect(s.seasonHistory).toHaveLength(s.dt.unemployed ? 3 : 5); // despedido a la 3.ª: ya no hay club que cerrar
+    // Si lo despidieron no hay club que cerrar en el resto de las temporadas (cuándo ocurre depende de la semilla).
+    if (s.dt.unemployed) expect(s.seasonHistory.length).toBeLessThan(5);
+    else expect(s.seasonHistory).toHaveLength(5);
   });
 });

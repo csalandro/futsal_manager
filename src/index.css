@@ -2631,3 +2631,56 @@ details.panel > summary {
 .att-key.cap { background: var(--warn); }
 .build-bar { height: 8px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }
 .build-bar > i { display: block; height: 100%; background: var(--violet); }
+
+/* Elegir club: edición de nombres */
+.club-item {
+  position: relative;
+}
+.club-item .club-card {
+  padding-right: 52px;
+}
+.club-edit-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+.club-edit-btn:hover:not(:disabled),
+.club-edit-btn:focus-visible {
+  background: var(--panel-2);
+}
+.club-edit {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-left: 4px solid var(--club);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.club-edit .actions {
+  flex-wrap: wrap;
+}
+
+/* ---------- Alineación: tres recuadros (titulares / suplentes / no convocados) ---------- */
+.pl-row.pl-row-2 {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.pl-moves {
+  display: flex;
+  gap: 4px;
+}
+@media (min-width: 900px) {
+  .lineup-boxes.lineup-boxes-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+}

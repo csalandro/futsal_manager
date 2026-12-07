@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { Team } from '../domain/types';
 import { isPreseason, marketWindow, windowStatusText } from '../engine/market';
-import { matchOdds } from '../engine/match';
 import { isRivalMatch, recentResults } from '../engine/rivalry';
 import { lineupIssues } from '../engine/squad';
 import { currentStepLabel, findTeam, isSeasonOver, userNextFixture, userTeam } from '../engine/season';
@@ -12,7 +11,6 @@ import { Badge } from './Badge';
 import { FinanceAlert } from './Club';
 import { openJobOffers } from '../engine/dt';
 import { BoardAlert } from './Dt';
-import { pct } from './format';
 import { IconMarket, IconTable } from './icons';
 import { RivalDialog } from './RivalDialog';
 
@@ -80,7 +78,6 @@ export function Home() {
   const blocked = issues.length > 0;
   const over = isSeasonOver(game);
   const fx = over ? null : userNextFixture(game);
-  const odds = fx ? matchOdds(fx.home, fx.away) : null;
   const table = standings(game.divisions[game.userDivision].teams);
   const pos = table.findIndex((t) => t.id === game.userTeamId) + 1;
   const form = recentResults(game, game.userTeamId);
@@ -166,7 +163,7 @@ export function Home() {
             </button>
           </div>
         </section>
-      ) : fx && odds ? (
+      ) : fx ? (
         <section className="panel hero span-2">
           <header className="panel-head">
             <h2>Próximo partido</h2>
@@ -183,9 +180,6 @@ export function Home() {
             </div>
             <div className="fh-vs">
               <span>VS</span>
-              <small>
-                xG {odds.xg.home.toFixed(1)} – {odds.xg.away.toFixed(1)}
-              </small>
             </div>
             <div className="fh-team">
               <Badge name={fx.away.name} color={fx.away.color} size="xl" />
@@ -194,22 +188,6 @@ export function Home() {
             </div>
           </div>
           {fx.knockout && <p className="muted small">Eliminatoria a partido único: si hay empate, se define por penales.</p>}
-          <div className="odds-bar" role="img" aria-label={`Probabilidades: local ${pct(odds.home)}, empate ${pct(odds.draw)}, visitante ${pct(odds.away)}`}>
-            <span className="ob-home" style={{ flexGrow: odds.home }}>
-              {pct(odds.home)}
-            </span>
-            <span className="ob-draw" style={{ flexGrow: odds.draw }}>
-              {pct(odds.draw)}
-            </span>
-            <span className="ob-away" style={{ flexGrow: odds.away }}>
-              {pct(odds.away)}
-            </span>
-          </div>
-          <div className="odds-legend">
-            <span>Gana local</span>
-            <span>Empate</span>
-            <span>Gana visitante</span>
-          </div>
           {blocked && (
             <div className="lineup-problems" role="alert">
               <strong>No podés jugar con esta alineación:</strong>

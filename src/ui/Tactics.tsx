@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Formation, Player, Press, Style } from '../domain/types';
 import { userTeam } from '../engine/season';
-import { unavailableReason } from '../engine/squad';
+import { SQUAD } from '../engine/config';
+import { benchPlayers, unavailableReason } from '../engine/squad';
 import { getFullSlots, teamStrength } from '../engine/strength';
 import { useGame } from '../store/gameStore';
 import { ratingClass } from './format';
@@ -158,23 +159,33 @@ function TacticView({ onBack }: { onBack: () => void }) {
 }
 
 const POS_ORDER: Record<string, number> = { POR: 0, CIE: 1, ALA: 2, PIV: 3 };
-type Sel = { kind: 'starter'; slot: number } | { kind: 'bench'; id: string } | null;
+type Sel = { kind: 'starter'; slot: number } | { kind: 'player'; id: string } | null;
 
 function LineupView({ onTactic }: { onTactic: () => void }) {
   const game = useGame((s) => s.game);
   const setLineupSlot = useGame((s) => s.setLineupSlot);
   const autoLineup = useGame((s) => s.autoLineup);
+  const setBenched = useGame((s) => s.setBenched);
+  const swapBench = useGame((s) => s.swapBench);
+  const ensureBench = useGame((s) => s.ensureBench);
   const [sel, setSel] = useState<Sel>(null);
   const team = game ? userTeam(game) : undefined;
+  const needsBench = !!team && team.bench === undefined;
+  // Partida vieja sin banco: se arma al abrir la pantalla.
+  useEffect(() => {
+    if (needsBench) ensureBench();
+  }, [needsBench, ensureBench]);
   if (!team) return null;
 
   const slots = getFullSlots(team.tactic.formation);
   const byId = new Map(team.squad.map((p) => [p.id, p]));
   const lineup = slots.map((_, i) => team.lineup[i] ?? null);
   const starterIds = new Set(lineup.filter((x): x is string => !!x));
-  const bench = team.squad
-    .filter((p) => !starterIds.has(p.id))
-    .sort((a, b) => (POS_ORDER[a.pos] ?? 9) - (POS_ORDER[b.pos] ?? 9) || b.rating - a.rating);
+  const byPos = (a: Player, b: Player) => (POS_ORDER[a.pos] ?? 9) - (POS_ORDER[b.pos] ?? 9) || b.rating - a.rating;
+  const bench = benchPlayers(team).sort(byPos);
+  const benchIds = new Set(bench.map((p) => p.id));
+  const out = team.squad.filter((p) => !starterIds.has(p.id) && !benchIds.has(p.id)).sort(byPos);
+  const benchFull = bench.length >= SQUAD.benchMax;
 
   /** El arco es solo para arqueros y los arqueros no juegan de campo. */
   const fitsSlot = (slot: number, id: string | null) => !id || (slot === 0) === (byId.get(id)?.pos === 'POR');
@@ -191,7 +202,7 @@ function LineupView({ onTactic }: { onTactic: () => void }) {
     setSel(null);
   };
 
-  /** Puesto al que sube un suplente sin selección previa. */
+  /** Puesto al que sube un jugador sin selección previa. */
   const targetSlot = (p: Player): number => {
     if (p.pos === 'POR') return 0;
     const field = slots.map((req, i) => ({ req, i })).filter((x) => x.i > 0);
@@ -208,11 +219,23 @@ function LineupView({ onTactic }: { onTactic: () => void }) {
     if (sel.kind === 'starter') return sel.slot === slot ? setSel(null) : swapSlots(sel.slot, slot);
     const p = byId.get(sel.id);
     if (p && !unavailableReason(p)) put(slot, p.id);
+    else setSel(null);
   };
-  const clickBench = (p: Player) => {
-    if (!sel) return unavailableReason(p) ? undefined : setSel({ kind: 'bench', id: p.id });
-    if (sel.kind === 'bench') return setSel(sel.id === p.id || unavailableReason(p) ? null : { kind: 'bench', id: p.id });
-    if (!unavailableReason(p)) put(sel.slot, p.id);
+  /** Clic en un suplente o no convocado. */
+  const clickPlayer = (p: Player) => {
+    const why = unavailableReason(p);
+    if (!sel) return why ? undefined : setSel({ kind: 'player', id: p.id });
+    if (why) return setSel(null);
+    if (sel.kind === 'starter') return put(sel.slot, p.id);
+    if (sel.id === p.id) return setSel(null);
+    const other = byId.get(sel.id);
+    const [aIn, bIn] = [benchIds.has(sel.id), benchIds.has(p.id)];
+    if (other && aIn !== bIn) {
+      // Uno es suplente y el otro no convocado: se intercambian.
+      swapBench(aIn ? sel.id : p.id, aIn ? p.id : sel.id);
+      return setSel(null);
+    }
+    setSel({ kind: 'player', id: p.id });
   };
 
   const cond = (p: Player) => Math.max(0, Math.min(100, Math.round(100 - p.fatigue)));
@@ -226,6 +249,61 @@ function LineupView({ onTactic }: { onTactic: () => void }) {
         <span className="pl-cond" title="Condición física (100 − fatiga)">{cond(p)}%</span>
         <span className={`pl-state${why ? ' bad' : ''}`}>{why ?? 'Apto'}</span>
       </>
+    );
+  };
+
+  const playerRow = (p: Player, zone: 'bench' | 'out') => {
+    const why = unavailableReason(p);
+    const on = sel?.kind === 'player' && sel.id === p.id;
+    const upWhy = why ? `No puede subir: ${why.toLowerCase()}` : 'Subir a titular';
+    return (
+      <li key={p.id} className={`pl-row pl-row-2${on ? ' selected' : ''}${why ? ' unavailable' : ''}`}>
+        <button type="button" className="pl-main" aria-pressed={on} disabled={!!why && !sel} title={why ?? undefined} onClick={() => clickPlayer(p)}>
+          {info(p)}
+        </button>
+        <div className="pl-moves">
+          {zone === 'bench' ? (
+            <>
+              <button
+                type="button"
+                className="btn small ghost pl-move"
+                disabled={!!why}
+                aria-label={`Subir a ${p.name} a titular`}
+                title={upWhy}
+                onClick={() => put(targetSlot(p), p.id)}
+              >
+                ▲
+              </button>
+              <button
+                type="button"
+                className="btn small ghost pl-move"
+                aria-label={`Bajar a ${p.name} a no convocados`}
+                title="Dejar de convocar"
+                onClick={() => {
+                  setBenched(p.id, false);
+                  setSel(null);
+                }}
+              >
+                ▼
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn small ghost pl-move"
+              disabled={!!why || benchFull}
+              aria-label={`Convocar a ${p.name} como suplente`}
+              title={why ? `No puede ser convocado: ${why.toLowerCase()}` : benchFull ? `El banco está lleno (${SQUAD.benchMax} suplentes)` : 'Convocar como suplente'}
+              onClick={() => {
+                setBenched(p.id, true);
+                setSel(null);
+              }}
+            >
+              ▲
+            </button>
+          )}
+        </div>
+      </li>
     );
   };
 
@@ -245,9 +323,9 @@ function LineupView({ onTactic }: { onTactic: () => void }) {
         )}
       </div>
       <p className="muted" role="status">
-        {sel ? 'Elegí al jugador con el que lo querés intercambiar.' : 'Tocá un jugador y después otro para intercambiarlos, o usá ▲ / ▼.'}
+        {sel ? 'Elegí al jugador con el que lo querés intercambiar.' : 'Tocá un jugador y después otro para intercambiarlos, o usá los botones ▲ / ▼. Van 14 por partido: 5 titulares y hasta 9 suplentes, que también juegan y se cansan.'}
       </p>
-      <div className="lineup-boxes">
+      <div className="lineup-boxes lineup-boxes-3">
         <section className="panel" aria-label="Titulares">
           <header className="panel-head">
             <h2>Titulares</h2>
@@ -257,10 +335,10 @@ function LineupView({ onTactic }: { onTactic: () => void }) {
             {slots.map((req, i) => {
               const p = lineup[i] ? byId.get(lineup[i]!) : undefined;
               const on = sel?.kind === 'starter' && sel.slot === i;
-              const out = !!(req && p && p.pos !== req);
+              const outPos = !!(req && p && p.pos !== req);
               const role = i === 0 ? 'POR' : req ?? 'Libre';
               return (
-                <li key={i} className={`pl-row${on ? ' selected' : ''}${out ? ' out' : ''}${p ? '' : ' empty'}`}>
+                <li key={i} className={`pl-row${on ? ' selected' : ''}${outPos ? ' out' : ''}${p ? '' : ' empty'}`}>
                   <button type="button" className="pl-main" aria-pressed={on} onClick={() => clickStarter(i)}>
                     {/* Puesto sin rol fijo en la formación: se ve la posición del propio jugador. */}
                     {(role !== 'Libre' || !p) && <span className="lineup-role">{role === 'Libre' ? 'Campo' : role}</span>}
@@ -271,7 +349,7 @@ function LineupView({ onTactic }: { onTactic: () => void }) {
                     className="btn small ghost pl-move"
                     disabled={!p}
                     aria-label={p ? `Bajar a ${p.name} a suplentes` : 'Puesto vacío'}
-                    title={p ? 'Bajar a suplentes' : 'Puesto vacío'}
+                    title={p ? (benchFull ? 'Bajar a no convocados (el banco está lleno)' : 'Bajar a suplentes') : 'Puesto vacío'}
                     onClick={() => {
                       setLineupSlot(i, null);
                       setSel(null);
@@ -279,7 +357,7 @@ function LineupView({ onTactic }: { onTactic: () => void }) {
                   >
                     ▼
                   </button>
-                  {out && p && <p className="lineup-warn pl-warn">Fuera de posición: es {p.pos}, el puesto pide {req}.</p>}
+                  {outPos && p && <p className="lineup-warn pl-warn">Fuera de posición: es {p.pos}, el puesto pide {req}.</p>}
                 </li>
               );
             })}
@@ -289,31 +367,22 @@ function LineupView({ onTactic }: { onTactic: () => void }) {
         <section className="panel" aria-label="Suplentes">
           <header className="panel-head">
             <h2>Suplentes</h2>
-            <span className="panel-meta">{bench.length}</span>
+            <span className="panel-meta">{bench.length}/{SQUAD.benchMax}</span>
           </header>
           <ul className="pl-list">
-            {bench.map((p) => {
-              const why = unavailableReason(p);
-              const on = sel?.kind === 'bench' && sel.id === p.id;
-              return (
-                <li key={p.id} className={`pl-row${on ? ' selected' : ''}${why ? ' unavailable' : ''}`}>
-                  <button type="button" className="pl-main" aria-pressed={on} disabled={!!why && !sel} title={why ?? undefined} onClick={() => clickBench(p)}>
-                    {info(p)}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn small ghost pl-move"
-                    disabled={!!why}
-                    aria-label={`Subir a ${p.name} a titular`}
-                    title={why ? `No puede subir: ${why.toLowerCase()}` : 'Subir a titular'}
-                    onClick={() => put(targetSlot(p), p.id)}
-                  >
-                    ▲
-                  </button>
-                </li>
-              );
-            })}
-            {bench.length === 0 && <li className="muted">No hay suplentes.</li>}
+            {bench.map((p) => playerRow(p, 'bench'))}
+            {bench.length === 0 && <li className="muted">No hay suplentes convocados.</li>}
+          </ul>
+        </section>
+
+        <section className="panel" aria-label="No convocados">
+          <header className="panel-head">
+            <h2>No convocados</h2>
+            <span className="panel-meta">{out.length}</span>
+          </header>
+          <ul className="pl-list">
+            {out.map((p) => playerRow(p, 'out'))}
+            {out.length === 0 && <li className="muted">Todo el plantel está convocado.</li>}
           </ul>
         </section>
       </div>

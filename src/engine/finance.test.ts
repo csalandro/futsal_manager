@@ -297,6 +297,7 @@ describe('staff', () => {
       t.staff.medics = medics;
       const bench = t.squad.find((p) => !t.lineup.includes(p.id))!;
       bench.fatigue = 60;
+      t.bench = []; // no convocado: el banco no recupera
       playMatchday(s);
       return bench.fatigue;
     };

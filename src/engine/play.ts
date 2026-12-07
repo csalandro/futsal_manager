@@ -5,13 +5,13 @@
 // corre después de cada partido de liga, copa, internacional y playoffs sobre los mismos `suspended`/`injury`).
 // Cada partido que juega un equipo descuenta una fecha de sanción o de lesión de los que ya la tenían.
 import type { DivisionId, GameState, MatchEvent, MatchResult, Team } from '../domain/types';
-import { DISCIPLINE, FORM } from './config';
+import { BENCH_FATIGUE, BENCH_FATIGUE_CAP, BENCH_RECOVERY, DISCIPLINE, FORM } from './config';
 import { recordCareerMatch } from './dt';
 import { closeSponsorWindow, computeAttendance, medicalLevels, medicRecoveryMult, processClubFinances } from './finance';
 import { simulateMatch, type SimulatedMatch } from './match';
 import { isRivalMatch, recordH2H } from './rivalry';
 import type { Rng } from './rng';
-import { bestAvailableFive } from './squad';
+import { benchPlayers, bestAvailableFive, sanitizeBench } from './squad';
 import { applyResult } from './standings';
 import { PRESS_META } from './strength';
 import { isGuestTeam, pushNews, teamDivision } from './world';
@@ -29,10 +29,16 @@ function updateFatigue(team: Team): void {
   // HTML 781: cada fisioterapeuta acelera 15% la recuperación de los que no juegan.
   const medicRecovery = medicRecoveryMult(team);
   const starters = new Set(team.lineup.filter((id): id is string => !!id));
+  // En futsal los suplentes convocados también juegan: se cansan un poco. Los no convocados recuperan.
+  const bench = new Set(benchPlayers(team).map((p) => p.id));
   for (const p of team.squad) {
     p.fatigue = starters.has(p.id)
       ? clamp(Math.round(p.fatigue + 10 * mult), 0, 100)
-      : clamp(Math.round(p.fatigue - 15 * medicRecovery), 0, 100);
+      : bench.has(p.id)
+        ? p.fatigue > BENCH_FATIGUE_CAP
+          ? Math.max(BENCH_FATIGUE_CAP, Math.round(p.fatigue - BENCH_RECOVERY * medicRecovery))
+          : Math.min(BENCH_FATIGUE_CAP, Math.round(p.fatigue + BENCH_FATIGUE * mult))
+        : clamp(Math.round(p.fatigue - 15 * medicRecovery), 0, 100);
   }
 }
 
@@ -110,10 +116,12 @@ function updateForm(team: Team, outcome: 'win' | 'draw' | 'loss', scorers: Set<s
 /** Estadísticas de jugador; los goles de copa y playoffs también se cuentan aparte en `cupGoals` (para la tabla de goleadores). */
 function recordPlayerStats(team: Team, result: MatchResult, events: MatchEvent[], official: boolean): void {
   const byId = new Map(team.squad.map((p) => [p.id, p]));
+  // Titulares y suplentes convocados (en futsal los suplentes entran).
   for (const id of team.lineup) {
     const p = id ? byId.get(id) : undefined;
     if (p) p.stats.gamesPlayed++;
   }
+  for (const p of benchPlayers(team)) p.stats.gamesPlayed++;
   for (const s of result.scorers) {
     if (s.teamId === team.id && s.playerId) {
       const p = byId.get(s.playerId);
@@ -178,7 +186,15 @@ export function playFixture(state: GameState, home: Team, away: Team, ctx: Fixtu
   const userId = state.userTeamId;
   const isUser = userId !== null && (home.id === userId || away.id === userId);
   // La computadora arma su alineación con los disponibles antes de cada partido.
-  for (const t of [home, away]) if (t.id !== userId) t.lineup = bestAvailableFive(t);
+  for (const t of [home, away]) {
+    if (t.id !== userId) {
+      t.lineup = bestAvailableFive(t);
+      t.bench = undefined; // la computadora convoca de nuevo: los 9 mejores disponibles
+      sanitizeBench(t, true);
+    } else {
+      sanitizeBench(t); // el usuario conserva su banco; se sacan inválidos/no disponibles y se completa si no existía
+    }
+  }
   const sim =
     isUser && ctx.userSim && ctx.userSim.result.homeId === home.id && ctx.userSim.result.awayId === away.id
       ? ctx.userSim

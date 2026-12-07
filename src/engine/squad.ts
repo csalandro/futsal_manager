@@ -58,6 +58,113 @@ export function bestAvailableFive(team: Team): (string | null)[] {
   return out;
 }
 
+/** Ids de los titulares. */
+export function starterIds(team: Team): Set<string> {
+  return new Set(team.lineup.filter((id): id is string => !!id));
+}
+
+/**
+ * Suplentes convocados vigentes: ids que siguen en el plantel, no son titulares, sin repetidos y como máximo SQUAD.benchMax.
+ * No mira la disponibilidad (para eso `sanitizeBench`).
+ */
+export function benchPlayers(team: Team): Player[] {
+  const starters = starterIds(team);
+  const byId = new Map(team.squad.map((p) => [p.id, p]));
+  const seen = new Set<string>();
+  const out: Player[] = [];
+  for (const id of team.bench ?? []) {
+    const p = byId.get(id);
+    if (!p || starters.has(id) || seen.has(id) || out.length >= SQUAD.benchMax) continue;
+    seen.add(id);
+    out.push(p);
+  }
+  return out;
+}
+
+/**
+ * Sanea el banco (muta): saca ids inválidos, titulares, repetidos y no disponibles (lesión, sanción, fatiga bloqueada).
+ * Con `fill` (o si el banco no existe todavía) lo completa hasta SQUAD.benchMax con los mejores disponibles,
+ * incluyendo un arquero suplente si hay uno. Sin `fill` respeta lo que eligió el usuario.
+ */
+export function sanitizeBench(team: Team, fill = false): void {
+  const hadBench = team.bench !== undefined;
+  const bench = benchPlayers(team).filter(isAvailable);
+  if (fill || !hadBench) {
+    const used = new Set([...starterIds(team), ...bench.map((p) => p.id)]);
+    const score = (p: Player) => p.rating - p.fatigue / 10; // a igual nivel, el más descansado
+    const pool = team.squad.filter((p) => !used.has(p.id) && isAvailable(p)).sort((a, b) => score(b) - score(a));
+    const add = (p: Player) => {
+      bench.push(p);
+      used.add(p.id);
+    };
+    if (!bench.some((p) => p.pos === 'POR') && bench.length < SQUAD.benchMax) {
+      const gk = pool.find((p) => p.pos === 'POR');
+      if (gk) add(gk);
+    }
+    for (const p of pool) {
+      if (bench.length >= SQUAD.benchMax) break;
+      if (!used.has(p.id)) add(p);
+    }
+  }
+  team.bench = bench.map((p) => p.id);
+}
+
+/** Convoca a un jugador al banco. Falso si no se pudo (no disponible, ya está, o el banco está lleno). */
+export function benchAdd(team: Team, playerId: string): boolean {
+  const p = team.squad.find((x) => x.id === playerId);
+  const bench = benchPlayers(team);
+  if (!p || !isAvailable(p) || starterIds(team).has(playerId) || bench.some((x) => x.id === playerId)) return false;
+  if (bench.length >= SQUAD.benchMax) return false;
+  team.bench = [...bench.map((x) => x.id), playerId];
+  return true;
+}
+
+/** Saca a un jugador del banco (queda como no convocado). */
+export function benchRemove(team: Team, playerId: string): void {
+  team.bench = benchPlayers(team).map((p) => p.id).filter((id) => id !== playerId);
+}
+
+/** Intercambia un suplente por un no convocado (el no convocado ocupa el lugar del suplente). */
+export function benchSwap(team: Team, benchId: string, outId: string): boolean {
+  const out = team.squad.find((x) => x.id === outId);
+  const ids = benchPlayers(team).map((p) => p.id);
+  const i = ids.indexOf(benchId);
+  if (!out || !isAvailable(out) || i < 0 || starterIds(team).has(outId) || ids.includes(outId)) return false;
+  ids[i] = outId;
+  team.bench = ids;
+  return true;
+}
+
+/**
+ * Pone a `playerId` (o deja vacío con null) en el puesto `index` de los titulares.
+ *  - Si ya era titular en otro puesto, se intercambian.
+ *  - Si venía del banco, el titular desplazado ocupa su lugar en el banco.
+ *  - Si venía de no convocados, el desplazado queda como no convocado.
+ *  - Con null, el titular que sale va al banco si hay lugar (y está disponible); si no, a no convocados.
+ */
+export function placeStarter(team: Team, index: number, playerId: string | null): void {
+  if (!team.bench) sanitizeBench(team); // partida vieja: primero se arma el banco
+  const displaced = team.lineup[index] ?? null;
+  const bench = benchPlayers(team).map((p) => p.id);
+  const prev = playerId ? team.lineup.indexOf(playerId) : -1;
+  if (playerId && prev >= 0) {
+    team.lineup[prev] = displaced;
+    team.lineup[index] = playerId;
+    team.bench = bench;
+    return;
+  }
+  team.lineup[index] = playerId;
+  const from = playerId ? bench.indexOf(playerId) : -1;
+  const d = displaced && team.squad.find((p) => p.id === displaced);
+  if (from >= 0) {
+    if (d && isAvailable(d)) bench[from] = d.id;
+    else bench.splice(from, 1);
+  } else if (!playerId && d && isAvailable(d) && bench.length < SQUAD.benchMax && !bench.includes(d.id)) {
+    bench.push(d.id);
+  }
+  team.bench = bench;
+}
+
 /** Problemas de la alineación del usuario, en español. Vacío = se puede jugar. */
 export function lineupIssues(team: Team): string[] {
   const issues: string[] = [];
@@ -123,6 +230,7 @@ export function fireBlocker(team: Team, p: Player): string | null {
 export function removeFromTeam(team: Team, playerId: string): void {
   team.squad = team.squad.filter((x) => x.id !== playerId);
   team.lineup = team.lineup.map((id) => (id === playerId ? null : id));
+  if (team.bench) team.bench = team.bench.filter((id) => id !== playerId);
   team.penaltyTakers = team.penaltyTakers.filter((id) => id !== playerId);
   dropFromTraining(team, playerId);
 }
